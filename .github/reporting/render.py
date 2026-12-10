@@ -32,7 +32,7 @@ def h(value):
 
 
 def facts(items):
-    return "<dl>" + "".join(f"<dt>{h(key)}</dt><dd>{h(value)}</dd>" for key, value in items) + "</dl>"
+    return '<dl class="facts">' + "".join(f"<dt>{h(key)}</dt><dd>{h(value)}</dd>" for key, value in items) + "</dl>"
 
 
 def source_href(record, item):
@@ -54,10 +54,17 @@ def source_href(record, item):
     return f"{SOURCE_REPOSITORY}/blob/{sha}/{path}#L{start}-L{end}"
 
 
+def finding_title(item, *, public_projection):
+    guidance = RULE_GUIDANCE.get(item["check_id"])
+    if guidance:
+        return guidance[0]
+    return None if public_projection else item["check_name"]
+
+
 def finding(item, record, *, public_projection, authorized_links=None):
     guidance = RULE_GUIDANCE.get(item["check_id"])
     rule = item["check_id"] or "Không có mã rule trong bản xuất"
-    title = guidance[0] if guidance else item["check_name"] if not public_projection else None
+    title = finding_title(item, public_projection=public_projection)
     location = item["source_path"]
     if location and item["line_start"] is not None and item["line_end"] is not None:
         location = f"{location} · dòng {item['line_start']}–{item['line_end']}"
@@ -70,16 +77,11 @@ def finding(item, record, *, public_projection, authorized_links=None):
         if public_projection:
             value = (public_resource_type(value) if label == "Loại tài nguyên" else None) or REDACTED
         details.append((label, value if value is not None else NOT_EXPORTED))
-    summary = ""
-    context = ""
     if item["classification"] == "scored":
         details.extend([("Mức nghiêm trọng D-022", item["severity_numeric"]),
                         ("Điểm ưu tiên ML", item["priority_score"]),
                         ("Hạng kỳ vọng", item["priority_rank_expected"]),
                         ("Số finding đồng hạng", item["priority_tie_group_size"])])
-        if item["priority_tie_group_size"] > 1:
-            summary = ("<p>Các finding có cùng điểm dùng chung hạng kỳ vọng, là trung bình các vị trí "
-                       "mà nhóm chiếm. Mỗi Finding ID vẫn được hiển thị riêng.</p>")
         features = item["context_features"]
         context = "<h4>Ngữ cảnh kỹ thuật dùng khi chấm điểm</h4>" + facts(
             (key, FEATURE_STATES.get(features[key], features[key])) for key in TECHNICAL_KEYS if key in features)
@@ -101,22 +103,102 @@ def finding(item, record, *, public_projection, authorized_links=None):
         href = source_href(record, item) if authorized_links is None else authorized_links.get(item["finding_id"])
     link = f'<p><a href="{h(href)}">Mở vị trí tại commit đã quét</a></p>' if href else ""
     heading = f"<h3>{h(rule)} · {h(title)}</h3>" if title else f"<h3>{h(rule)}</h3>"
-    return "<article>" + heading + facts(details) + link + remediation + summary + context + "</article>"
+    return (f'<article id="finding-{h(item["finding_id"])}">' + heading + facts(details)
+            + link + remediation + context + "</article>")
 
 
 STYLE = """
-:root{font-family:system-ui,sans-serif;color:#172f3b;background:#f2f5f5}
-*{box-sizing:border-box}body{margin:0}main{max-width:64rem;margin:auto;padding:1.5rem}
-header{background:#153745;color:white;border-radius:.8rem;padding:2rem}
-header p{margin:0;color:#c7e5ed}h1{font-size:clamp(1.6rem,4vw,2.8rem);margin:.35em 0}
-h2{font-size:1.25rem;margin:0 0 .8rem}h3{font-size:1rem}section{background:white;
-border:1px solid #ccd8dc;border-radius:.6rem;margin:1rem 0;padding:1.25rem}
-dl{display:grid;grid-template-columns:minmax(10rem,36%) 1fr;gap:.5rem 1rem;margin:0}
-dt{color:#405d69}dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-article+article{border-top:1px solid #c8d4d8;margin-top:1rem}
-meter{vertical-align:middle;width:min(50%,16rem)}.coverage{display:flex;align-items:center;gap:.8rem}
-@media(max-width:34rem){main{padding:.6rem}dl{grid-template-columns:1fr;gap:.2rem}dd{margin-bottom:.6rem}}
-@media print{main{max-width:100%}section,article{break-inside:avoid}}
+:root{color-scheme:light;font:1rem/1.55 Inter,system-ui,sans-serif;color:#192f35;background:#f4f6f4;
+--ink:#192f35;--quiet:#405a59;--line:#cbd8d0;--green:#126355;--surface:#fff;--tint:#f3f8f5}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:73rem;margin:auto;padding:1.5rem clamp(.75rem,3vw,2rem) 2.75rem}
+header{background:#123734;color:white;border-radius:.85rem;padding:1.1rem clamp(1rem,3vw,1.9rem)}
+header p{margin:0;color:#b9e8ce;font-size:.85rem;font-weight:650}
+h1{font-size:clamp(1.65rem,4.5vw,2.45rem);letter-spacing:-.045em;line-height:1.14;margin:.25rem 0}
+h2{font-size:1.23rem;line-height:1.3;margin:0}
+h3{font-size:1rem;margin:0 0 .55rem}
+h4{font-size:.92rem;margin:1rem 0 .4rem}
+p{margin:.45rem 0}
+small,.quiet{color:var(--quiet);font-size:.84rem}
+a{color:var(--green);text-underline-offset:.16em}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+code,.numeric{font-variant-numeric:tabular-nums}
+code{font-size:.86em;overflow-wrap:anywhere}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:.75rem;margin-top:1rem;min-width:0}
+section.panel,.detail-body{padding:clamp(.8rem,2vw,1.35rem)}
+.summary-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem 1rem;flex-wrap:wrap}
+.status{padding:.22rem .65rem;border-radius:999px;font-size:.88rem;font-weight:700;background:#e9efec;color:#394f4b}
+.status.pass{background:#e5f3ea;color:#14623e}
+.status.review{background:#fff0d7;color:#74480f}
+.status.error{background:#f9e8e8;color:#932e2e}
+.summary-copy{color:var(--quiet);margin:.45rem 0 .9rem}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.6rem;margin:.9rem 0}
+.metric{padding:.62rem .8rem;border:1px solid var(--line);border-radius:.55rem;background:var(--tint)}
+.metric dd{font-size:1.65rem;line-height:1.1;font-weight:730;margin:.15rem 0 .24rem}
+.metric dt{color:var(--quiet);font-size:.83rem}
+.overview{display:grid;grid-template-columns:1fr .95fr;gap:.9rem 1.5rem;border-top:1px solid var(--line);padding-top:.9rem}
+.overview h3{margin:0 0 .4rem}
+.meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem .8rem;margin:0}
+.meta dt{font-size:.79rem;color:var(--quiet)}
+.meta dd{margin:.05rem 0 0;overflow-wrap:anywhere;font-size:.9rem;font-weight:620}
+.context-values{display:flex;flex-wrap:wrap;gap:.4rem .8rem;margin:.12rem 0 .7rem}
+.context-values dt{font-size:.76rem;color:var(--quiet)}
+.context-values dd{margin:0;font-size:.9rem;font-weight:650}
+.coverage{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.1rem .5rem}
+meter{display:block;width:100%;height:.66rem;margin:.15rem 0;accent-color:var(--green);border:none;background:#e6eee9;border-radius:999px}
+meter::-webkit-meter-bar{background:#e6eee9;border:0;border-radius:999px}
+meter::-webkit-meter-optimum-value{background:var(--green);border-radius:999px}
+meter::-moz-meter-bar{background:var(--green);border-radius:999px}
+.notice{margin:.9rem 0 0;background:#fff7e8;color:#65411b;border-inline-start:3px solid #ad701e;
+border-radius:.25rem;padding:.55rem .7rem;font-size:.88rem}
+.ranking{width:100%;table-layout:fixed;border-collapse:collapse;font-size:.9rem;margin-top:.5rem}
+.ranking th,.ranking td{text-align:left;padding:.57rem .42rem;vertical-align:top;border-bottom:1px solid #dbe3dc;
+overflow-wrap:anywhere}
+.ranking th{font-size:.77rem;color:var(--quiet);font-weight:650}
+.ranking tr:last-child td{border-bottom:0}
+.ranking .rank{width:11%}.ranking .rule{width:22%}.ranking .score{width:27%;text-align:right}
+.ranking a{font-weight:650}
+.ranking small{display:block;font-size:.74rem}
+summary{cursor:pointer;padding:.85rem 1.15rem;color:#173f3b;border-radius:.75rem}
+summary h2{display:inline;font-size:1.05rem}
+summary span{display:inline-block;margin-inline-start:.5rem;font-size:.8rem;color:var(--quiet);font-weight:500}
+details[open]>summary{border-bottom:1px solid var(--line);border-radius:.75rem .75rem 0 0;background:var(--tint)}
+.facts{display:grid;grid-template-columns:minmax(8rem,32%) minmax(0,1fr);gap:.32rem .8rem;margin:.5rem 0;
+font-size:.9rem}
+.facts dt{color:var(--quiet);overflow-wrap:anywhere}
+.facts dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.detail-body section+section{margin-top:1rem}
+article{scroll-margin-block:1rem}
+article+article{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
+article:target{outline:2px solid var(--green);outline-offset:4px;border-radius:.15rem}
+footer{margin:1rem .2rem;color:var(--quiet);font-size:.84rem}
+@media(max-width:42rem){
+main{padding-top:.75rem}.overview{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ranking{font-size:.79rem}.ranking th,.ranking td{padding:.48rem .23rem}
+.ranking .rank{width:12%}.ranking .rule{width:22%}.ranking .score{width:28%}
+.ranking th{font-size:.69rem}.ranking small{font-size:.69rem}
+.facts{grid-template-columns:minmax(6.4rem,38%) minmax(0,1fr)}
+summary{padding:.72rem .85rem}
+}
+@media(max-width:32rem){
+.ranking,.ranking tbody{display:block}
+.ranking thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.ranking tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;
+grid-template-areas:"rule rank" "title title" "score score";gap:.16rem .6rem;
+padding:.7rem 0;border-bottom:1px solid #dbe3dc}
+.ranking tbody tr:last-child{border:0}
+.ranking tbody td{border:0;padding:0}
+.ranking .rank,.ranking .rule,.ranking .score{width:auto}
+.ranking .rule{grid-area:rule}
+.ranking .rank{grid-area:rank;text-align:right;color:var(--quiet)}
+.ranking .rank::before{content:"Hạng "}
+.ranking .finding-name{grid-area:title}
+.ranking .score{grid-area:score;display:flex;justify-content:space-between;gap:.5rem}
+.ranking .score::before{content:"Điểm ưu tiên";color:var(--quiet)}
+}
+@media print{body{background:white}main{max-width:100%;padding:0}header{background:white;color:var(--ink);padding:0}
+header p{color:var(--quiet)}article{break-inside:avoid}}
 """
 
 
@@ -130,68 +212,155 @@ def conclusion(record):
     return "Chưa xác minh được kết quả Gate. Xem bước lỗi của wrapper."
 
 
-def html_report(record, result, execution_digest, export_digest, *, public_projection=False, authorized_links=None):
-    sections = []
-    def section(title, content):
-        sections.append(f"<section><h2>{h(title)}</h2>{content}</section>")
+def executive_summary(record):
+    state = record.get("gate_status")
+    status_style = {"PASS": "pass", "REVIEW": "review", "ERROR": "error"}.get(state, "")
+    gate_exit = f"{state}/{display(record.get('gate_exit_code'))}" if state else "Gate chưa xác minh"
+    complete = record.get("scan_complete")
+    scan_status = ("Quét đã hoàn tất" if complete is True else
+                   "Quét chưa hoàn tất" if complete is False else "Chưa xác minh")
+    source = record.get("context_provenance") or {}
+    commit = record.get("scanned_commit_sha")
+    duration = record.get("duration_seconds")
+    metadata = (
+        ("Trạng thái thực thi", scan_status),
+        ("Thời gian thực thi", f"{duration:g} giây" if duration is not None else None),
+        ("Nhánh nguồn", source.get("source_branch")),
+        ("Commit đã quét", commit[:12] if commit else None),
+    )
+    meta = "".join(f"<div><dt>{h(label)}</dt><dd>{h(value)}</dd></div>" for label, value in metadata)
 
-    section("Tóm tắt", f"<p>{h(conclusion(record))}</p>" + facts([
-        ("Gate / exit", f"{display(record.get('gate_status'))} / {display(record.get('gate_exit_code'))}"),
-        ("Wrapper / exit", f"{record['wrapper_status']} / {record['wrapper_exit_code']}"),
-        ("Checkov quét hoàn tất", record.get("scan_complete"))]))
-    section("Thông tin thực thi", facts((key, record.get(key)) for key in (
-        "execution_origin", "github_run_id", "github_run_number", "github_run_attempt", "started_utc", "finished_utc",
-        "duration_seconds", "trigger_event", "workflow_ref", "pr_number", "scanned_commit_sha",
-        "artifact_name", "terraform_artifact_sha256")))
-    section("Bối cảnh triển khai", facts((key, (record.get("business_context") or {}).get(key))
-                                        for key in ("environment", "asset_criticality", "data_sensitivity"))
-            + facts([("context_profile_id", record.get("context_profile_id"))]))
-    if record.get("context_provenance"):
-        section("Nguồn gốc bối cảnh", facts(record["context_provenance"].items()))
-    counts = record.get("counts")
-    coverage = "<p>N/A</p>"
-    if counts:
-        total = counts["failed_findings_total"]
-        coverage = f"<p>Tổng số failed finding: <strong>{h(total)}</strong></p>"
-        for key, label in (("supported_findings", "Đã chấm điểm"), ("unsupported_findings", "Ngoài phạm vi"),
-                           ("unscorable_findings", "Trong phạm vi, chưa chấm được")):
-            n = counts[key]
-            coverage += (f'<p class="coverage">{label} <meter aria-label="{label}" min="0" '
-                         f'max="{h(max(1,total))}" value="{h(n)}"></meter> {h(n)}</p>')
-    section("Phạm vi chấm điểm", coverage)
+    counts = record.get("counts") or {}
+    total = counts.get("failed_findings_total")
+    scored = counts.get("supported_findings")
+    metrics = "".join(
+        f'<div class="metric"><dt>{h(label)}</dt><dd class="numeric">{h(counts.get(key))}</dd></div>'
+        for key, label in (
+            ("failed_findings_total", "Failed"), ("supported_findings", "Scored"),
+            ("unsupported_findings", "Unsupported"), ("unscorable_findings", "Unscorable"),
+        )
+    )
+    if complete is True and total and scored is not None:
+        percent = f"{100 * scored / total:.1f}".replace(".", ",")
+        coverage = (f'<div class="coverage"><span>Tỷ lệ ML chấm điểm</span>'
+                    f'<strong class="numeric">{h(percent)}%</strong></div>'
+                    f'<meter min="0" max="{h(total)}" value="{h(scored)}" '
+                    f'aria-label="Tỷ lệ ML chấm điểm">{h(scored)}/{h(total)}</meter>'
+                    f'<small>{h(scored)} / {h(total)} failed findings</small>')
+    else:
+        reason = ("Không có failed finding để tính tỷ lệ." if complete is True and total == 0
+                  else "Chưa đủ kết quả quét để tính tỷ lệ.")
+        coverage = f'<p class="quiet">Tỷ lệ ML chấm điểm · {h(reason)}</p>'
+    context = record.get("business_context") or {}
+    context_values = "".join(
+        f"<div><dt>{h(label)}</dt><dd>{h(value)}</dd></div>"
+        for label, value in (
+            ("Môi trường", context.get("environment")),
+            ("Mức trọng yếu", context.get("asset_criticality")),
+            ("Độ nhạy dữ liệu", context.get("data_sensitivity")),
+            ("Hồ sơ", record.get("context_profile_id")),
+        )
+    )
+    notice = ""
+    if counts.get("unsupported_findings") or counts.get("unscorable_findings"):
+        notice = ('<p class="notice"><strong>Cần rà soát riêng.</strong> Finding unsupported nằm ngoài phạm vi ML. '
+                  'Finding unscorable thiếu đầu vào hợp lệ để chấm.</p>')
+    return ('<section class="panel" aria-labelledby="executive-summary">'
+            '<div class="summary-heading"><h2 id="executive-summary">Tóm tắt điều hành</h2>'
+            f'<span class="status {status_style}">{h(gate_exit)}</span></div>'
+            f'<p class="summary-copy">{h(conclusion(record))}</p><dl class="metrics">{metrics}</dl>'
+            '<div class="overview"><div><h3>Thực thi</h3>'
+            f'<dl class="meta">{meta}</dl></div><div><h3>Bối cảnh nghiệp vụ</h3>'
+            f'<dl class="context-values">{context_values}</dl>{coverage}</div></div>{notice}</section>')
+
+
+def ranking_table(scored, *, public_projection):
+    if not scored:
+        return ""
+    entries = []
+    for item in scored:
+        title = finding_title(item, public_projection=public_projection) or "Chưa có tên trong danh mục"
+        entries.append(
+            f'<tr role="row"><td class="rank numeric">{h(item["priority_rank_expected"])}</td>'
+            f'<td class="rule"><code>{h(item["check_id"])}</code></td>'
+            f'<td class="finding-name"><a href="#finding-{h(item["finding_id"])}">{h(title)}</a>'
+            f'<small>ID <code>{h(item["finding_id"][:12])}</code></small></td>'
+            f'<td class="score numeric">{h(item["priority_score"])}</td></tr>'
+        )
+    tie_note = ""
+    if any(item["priority_tie_group_size"] > 1 for item in scored):
+        tie_note = ('<p class="quiet">Các finding đồng điểm có cùng hạng kỳ vọng, tính bằng trung bình '
+                    'các vị trí trong nhóm. Mỗi Finding ID có một dòng riêng.</p>')
+    return ('<section class="panel" aria-labelledby="ranking"><h2 id="ranking">Xếp hạng ưu tiên</h2>'
+            '<table class="ranking" role="table" aria-labelledby="ranking"><thead><tr role="row">'
+            '<th class="rank" scope="col">Hạng kỳ vọng</th><th class="rule" scope="col">Check ID</th>'
+            '<th scope="col">Tên finding</th><th class="score" scope="col">Điểm ưu tiên</th>'
+            f'</tr></thead><tbody role="rowgroup">{"".join(entries)}</tbody></table>{tie_note}</section>')
+
+
+def disclosure(title, content, count=None):
+    size = f"<span>{h(count)} finding</span>" if count is not None else ""
+    return ('<details class="panel"><summary>'
+            f'<h2>{h(title)}{size}</h2></summary><div class="detail-body">{content}</div></details>')
+
+
+def html_report(record, result, execution_digest, export_digest, *, public_projection=False, authorized_links=None):
     empty = "<p>Không có finding trong nhóm này.</p>" if result else "<p>Không có chi tiết đã xác minh.</p>"
     scored = result["ranked_supported_findings"] if result else []
     others = result["unsupported_findings"] if result else []
+
     def render_findings(items):
         return "".join(finding(item, record, public_projection=public_projection,
                                authorized_links=authorized_links) for item in items) or empty
 
-    section("Finding đã xếp hạng", render_findings(scored))
-    section("Finding chưa có điểm ML", "<p>Unsupported là rule ngoài phạm vi mô hình. "
-            "Unscorable là finding thuộc phạm vi nhưng chưa trích xuất được đầu vào đủ điều kiện để chấm. "
-            "Cả hai vẫn nằm trong danh sách cần xem xét.</p>" +
-            render_findings(others))
-    section("Chẩn đoán", facts([("Bước lỗi wrapper", record.get("failure_stage")),
-                                ("Exit của tiến trình", record.get("process_exit_code")),
-                                ("Fixture expectation", record.get("fixture_expectation"))] +
-                               list(result["execution_status"].items() if result else [])))
-    section("Nguồn gốc runtime và model", facts((key, record.get(key)) for key in (
+    execution = facts((key, record.get(key)) for key in (
+        "execution_origin", "github_run_id", "github_run_number", "github_run_attempt", "started_utc", "finished_utc",
+        "trigger_event", "workflow_ref", "pr_number", "scanned_commit_sha", "artifact_name",
+    ))
+    execution += "<h3>Chẩn đoán</h3>" + facts([
+        ("Wrapper / exit", f"{record['wrapper_status']}/{record['wrapper_exit_code']}"),
+        ("Bước lỗi wrapper", record.get("failure_stage")),
+        ("Exit của tiến trình", record.get("process_exit_code")),
+        ("Fixture expectation", record.get("fixture_expectation")),
+    ] + list(result["execution_status"].items() if result else []))
+
+    provenance = ""
+    if record.get("context_provenance"):
+        provenance = ("<section><h3>Nguồn gốc bối cảnh</h3>"
+                      + facts(record["context_provenance"].items()) + "</section>")
+    provenance += "<section><h3>Runtime và model</h3>" + facts((key, record.get(key)) for key in (
         "release_id", "trusted_runtime_commit_sha", "runtime_archive_sha256", "manifest_sha256",
-        "deployment_model_id", "model_sha256", "model_trust_status")))
-    section("Tính toàn vẹn", facts([("Gate JSON nguồn", record.get("gate_json_sha256")),
-                                    ("gate-result.json đã lọc", export_digest),
-                                    ("execution.json", execution_digest)]))
-    section("Giới hạn", "<p>Điểm ML biểu thị mức ưu tiên tương đối. Việc đánh giá hiệu năng khoa học "
-            "dùng kết quả OOF riêng. Mức severity hiển thị lấy từ bảng D-022. N/A ở thông tin thực thi biểu thị giá trị không có trong bản ghi. Trạng thái wrapper ở thời điểm tạo artifact; "
-            "xem bước cuối của job để xác nhận upload.</p>")
+        "deployment_model_id", "model_sha256", "model_trust_status",
+    )) + "</section>"
+    provenance += "<section><h3>Checksum SHA-256</h3>" + facts([
+        ("terraform_artifact_sha256", record.get("terraform_artifact_sha256")),
+        ("Gate JSON nguồn", record.get("gate_json_sha256")),
+        ("gate-result.json đã lọc", export_digest),
+        ("execution.json", execution_digest),
+    ]) + "</section>"
+
+    sections = (
+        executive_summary(record),
+        ranking_table(scored, public_projection=public_projection),
+        disclosure("Findings đã xếp hạng", render_findings(scored), len(scored) if result else None),
+        disclosure("Findings chưa xếp hạng", render_findings(others), len(others) if result else None),
+        disclosure("Chi tiết thực thi", execution),
+        disclosure("Nguồn gốc và tính toàn vẹn", provenance),
+    )
     title = ("Public Report" if public_projection else
-             "Authorized Report · Chỉ sử dụng cục bộ" if authorized_links is not None else "Báo cáo kiểm tra Terraform")
+             "Authorized Report" if authorized_links is not None else "Báo cáo kiểm tra Terraform")
+    subtitle = "Security Gate · ADVISORY_ONLY"
+    if authorized_links is not None and not public_projection:
+        subtitle += " · Chỉ sử dụng cục bộ"
+    footer = ("<footer>Điểm ML biểu thị mức ưu tiên tương đối. Đánh giá khoa học dùng kết quả OOF riêng. "
+              "Mức severity lấy từ bảng D-022. N/A biểu thị dữ liệu chưa có trong bản ghi. "
+              "Trạng thái wrapper được ghi trước khi upload artifact.</footer>")
     return ('<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" '
             'content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
-            '<title>Báo cáo Security Gate</title><style>' + STYLE + '</style><main><header>'
-            '<p>Security Gate · ADVISORY_ONLY</p>'
-            f'<h1>{h(title)}</h1><strong>{h(record.get("gate_status"))}</strong></header>' + "".join(sections) + '</main></html>\n')
+            f'<title>{h(title)} · Security Gate</title><style>{STYLE}</style><main>'
+            f'<header><p>{h(subtitle)}</p><h1>{h(title)}</h1></header>'
+            + "".join(sections) + footer + "</main></html>\n")
 
 
 def markdown(record, result):

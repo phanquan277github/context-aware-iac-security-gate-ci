@@ -68,7 +68,18 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(result, snapshot)
         for finding_id in ("a"*64, "b"*64, "c"*64, "d"*64):
             self.assertIn(finding_id, public)
-        self.assertEqual(public.count("Subnet tự động cấp IPv4 công khai"),2)
+        ranking = public.split('<tbody role="rowgroup">', 1)[1].split("</tbody>", 1)[0]
+        self.assertEqual(ranking.count('<tr role="row">'), 2)
+        self.assertEqual(ranking.count("Subnet tự động cấp IPv4 công khai"), 2)
+        self.assertEqual(ranking.count(">1.5</td>"), 2)
+        self.assertEqual(ranking.count(">0.5</td>"), 2)
+        for finding_id in ("a" * 64, "b" * 64):
+            self.assertIn(f'href="#finding-{finding_id}"', ranking)
+            self.assertIn(f'id="finding-{finding_id}"', public)
+        self.assertNotIn(f'href="#finding-{"c" * 64}"', ranking)
+        self.assertNotIn(f'href="#finding-{"d" * 64}"', ranking)
+        self.assertEqual(public.count('<details class="panel">'), 4)
+        self.assertEqual(public.count("tính bằng trung bình"), 1)
         self.assertEqual(public.count("Ngữ cảnh kỹ thuật dùng khi chấm điểm"),2)
         for phrase in (render.REDACTED, "map_public_ip_on_launch = false", "unknown — thiếu bằng chứng",
                        "not_applicable — đặc trưng không áp dụng", "hạng kỳ vọng", "unsupported", "unscorable"):
@@ -78,6 +89,36 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn("scanner title", public)
         self.assertNotIn("/blob/",public)
         self.assertIn("Subnet tự động cấp IPv4 công khai",render.markdown(record,result))
+
+    def test_executive_summary_reports_coverage_and_distinguishes_missing_observations(self):
+        counts = dict(failed_findings_total=13, supported_findings=5, unsupported_findings=8, unscorable_findings=0)
+        info = dict(wrapper_status="REVIEW", wrapper_exit_code=10, gate_status="REVIEW", gate_exit_code=10,
+                    counts=counts, scan_complete=True, duration_seconds=91.0, scanned_commit_sha="2" * 40,
+                    context_provenance={"source_branch": "workload/test"},
+                    business_context=dict(environment="prod", asset_criticality="high", data_sensitivity="high"),
+                    context_profile_id="CTX08")
+        html = html_report(info, None, None, None, public_projection=True)
+        summary = html.split('aria-labelledby="executive-summary"', 1)[1].split("</section>", 1)[0]
+        for value in ("REVIEW/10", "91 giây", "workload/test", "prod", "CTX08", "38,5%", "5 / 13 failed findings",
+                      'max="13" value="5"', "Cần rà soát riêng", "2" * 12):
+            self.assertIn(value, summary)
+        self.assertNotIn("2" * 40, summary)
+        self.assertIn("2" * 40, html)
+        self.assertNotIn('<table class="ranking"', html)
+        cases = (
+            (dict(counts=dict.fromkeys(counts, 0)), "Không có failed finding"),
+            (dict(scan_complete=False, workflow_ref="refs/heads/main", context_provenance=None),
+             "Quét chưa hoàn tất"),
+            (dict(scan_complete=None, counts=None), "Chưa đủ kết quả quét"),
+        )
+        for changes, expected in cases:
+            with self.subTest(changes=changes):
+                no_ratio = html_report(dict(info, **changes), None, None, None, public_projection=True)
+                self.assertIn(expected, no_ratio)
+                self.assertNotIn("<meter ", no_ratio)
+                if changes.get("workflow_ref"):
+                    summary = no_ratio.split('aria-labelledby="executive-summary"', 1)[1].split("</section>", 1)[0]
+                    self.assertNotIn("refs/heads/main", summary)
 
     def test_artifact_source_link_requires_disclosed_location_and_exact_commit(self):
         import render
