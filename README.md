@@ -38,6 +38,29 @@ Workflow yêu cầu lưu artifact **30 ngày**, tùy giới hạn của reposito
 
 Để kiểm CI-4 trên GitHub sau khi đưa workflow lên `main`, chọn **Run workflow** cho từng fixture `pass`, `review`, `error`. Đối chiếu Gate và wrapper lần lượt với `PASS/0`, `REVIEW/10`, `ERROR/20`, cùng `Fixture expectation: PASS` và kết quả upload. Fixture REVIEW có một finding đã chấm và một finding ngoài phạm vi. Fixture ERROR cần đối chiếu trạng thái `terraform_validate` trong export. Luồng Terraform PR có lượt nghiệm thu riêng.
 
+### Cách đọc từng finding
+
+Báo cáo mới hiển thị tên rule, vấn đề và gợi ý xử lý từ danh mục hướng dẫn tĩnh theo Checkov ID khi có mục tương ứng. Các mục này dẫn tới tài liệu Checkov và AWS. Mỗi finding đã chấm có ngữ cảnh kỹ thuật ngay bên cạnh điểm và hạng. Các finding có cùng điểm chia sẻ hạng kỳ vọng và giữ Finding ID riêng.
+
+Bản Pages đánh dấu rõ các trường danh tính tài nguyên và vị trí bị ẩn. Các Public Report mới trên Pages và trong artifact CI-4 đánh dấu số dòng, file và địa chỉ tài nguyên bằng trạng thái **Đã ẩn theo chính sách công bố** tại các mục tương ứng. Báo cáo giữ loại tài nguyên khi khớp chính xác [danh mục công bố](.github/reporting/public-resource-types.json). Mọi bổ sung vào danh mục cần được duyệt trên `main` và qua regression tests. Danh mục dùng cho các record mới theo scope `public-repository-v2`. Báo cáo lịch sử giữ nguyên bytes theo run/attempt.
+
+### Authorized Report trên máy cục bộ
+
+Dùng Python của môi trường CI đã được provision. Chuẩn bị `gate.json` nguồn và `execution.json` được tạo từ cùng lượt xác minh tại nơi có quyền giữ Gate output, cùng hai sidecar `.sha256`. Checkout đầu vào phải ở đúng `scanned_commit_sha`. Nếu dùng checkout riêng, chỉ định bằng `--source`. Dùng bundle CI đã unpack và xác minh, rồi chạy:
+
+```bash
+"$CI_PYTHON" -I -B .github/reporting/export_authorized_report.py \
+  --gate "$PRIVATE_RUN/gate.json" \
+  --execution "$PRIVATE_RUN/execution.json" \
+  --bundle "$VERIFIED_BUNDLE" \
+  --source "$TERRAFORM_CHECKOUT" \
+  --output "$PRIVATE_RUN/authorized-report.html"
+```
+
+`CI_PYTHON` là đường dẫn Python có dependencies của CI. `PRIVATE_RUN` là thư mục riêng nằm ngoài Git worktree. CLI đối chiếu hai checksum, metadata thực thi, model/runtime, danh sách file và Terraform artifact digest từ các Git blob tại SHA đã quét. Chỉ những lượt workload PASS hoặc REVIEW đã quét hoàn tất được xuất. HTML hiển thị cả địa chỉ có index, file `.tf` hợp lệ trong root module và line range. Liên kết điều hướng tới file tại commit đã xác minh. CLI tạo file mới với quyền `0600` trên Linux và từ chối ghi đè.
+
+Workflow CI hiện chỉ lưu bản đã lọc. Để xuất Authorized Report, giữ cặp Gate output nguồn và execution record trong lần chạy cục bộ tin cậy của chính bạn. Checksum đối chiếu tính toàn vẹn giữa các file. Nguồn của execution record cần được tin cậy khi nhận từ người khác. Mở HTML cục bộ và giữ file trong thư mục riêng.
+
 ## Demo Pull Request CI-5
 
 Fixture [CI-5](.github/ci_gate_fixtures/ci5/main.tf) là Terraform tổng hợp dùng để trình diễn kiểm tra tĩnh. Fixture sạch dùng lại [PASS](.github/ci_gate_fixtures/pass/main.tf).
@@ -55,7 +78,7 @@ Publisher nhận sự kiện hoàn tất của **Security Gate advisory**, bao g
 1. Dùng `main` hoặc tạo nhánh từ `main` đã có workflow push. Tự tạo 1–64 tệp `.tf` công khai trực tiếp dưới `terraform/`, tối đa 1 MiB mỗi tệp và 2 MiB tổng. Tên tệp dùng chữ, số, dấu gạch, dấu chấm hoặc underscore ASCII. Phạm vi hiện tại chỉ hỗ trợ tệp thường ở root module. Thư mục lồng, symlink, submodule, `.tf.json`, `.tfvars` và `.tfvars.json` nằm ngoài contract.
 2. Dùng `git add -- terraform/`, commit và push lên GitHub. Git tự bỏ qua các tệp cục bộ như Terraform state hoặc `.tfvars` chưa được track. Push thay đổi `terraform/**` trên nhánh workload hoặc `main` tự kích hoạt đánh giá. Nhánh hỗ trợ dùng tên ASCII theo mẫu `[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}`, ngoại trừ `gh-pages`.
 3. Mở **Actions → Security Gate advisory** để đối chiếu SHA. Báo cáo đủ điều kiện xuất hiện trên Pages theo nguồn **Push Assessment**, kèm branch và commit. Lượt push độc lập không cần PR. Nếu có PR, luồng PR chính thức tiếp tục cập nhật comment cho đúng head.
-4. Nếu publisher báo **Publication skipped** hoặc lỗi xác minh, xem lý do trong **Publish advisory security report**. Gate outcome và artifact CI-4 vẫn có trong lượt Gate nếu upload thành công. Báo cáo công khai chứa rule ID, finding digest, phân loại, các giá trị feature trong schema, điểm và hạng. Tên tài nguyên, đường dẫn, span và tiêu đề scanner được lược bỏ. Giới hạn hồ sơ công khai là 64 findings.
+4. Nếu publisher báo **Publication skipped** hoặc lỗi xác minh, xem lý do trong **Publish advisory security report**. Gate outcome và artifact CI-4 vẫn có trong lượt Gate nếu upload thành công. Báo cáo công khai chứa rule ID, finding digest, phân loại, các giá trị feature trong schema, điểm và hạng. Loại tài nguyên hiển thị theo danh mục đã duyệt. Địa chỉ tài nguyên, đường dẫn, span và tiêu đề scanner bị ẩn. Giới hạn hồ sơ công khai là 64 findings.
 
 Push signal chạy với token chỉ đọc. Với nhánh đã có, signal đối chiếu cây `terraform/` tại before/after để bỏ qua lượt có cây Terraform giống nhau. Với nhánh mới, GitHub xác định tập file thay đổi theo bộ lọc `paths` của push. Workflow Gate trên `main` xác minh signal và dùng chính revision điều khiển để đọc business context. Mã workflow ở commit push phải trùng signal trên revision điều khiển. Chỉ các blob trong `terraform/` của SHA đã pin được đưa vào Gate.
 

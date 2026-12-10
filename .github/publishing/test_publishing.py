@@ -271,7 +271,7 @@ class PublishingTests(unittest.TestCase):
             self.assertNotIn("unsafe",str(body))
             self.assertEqual(body["execution"]["gate_status"],"REVIEW")
             self.assertEqual(body["scope"], PUBLIC_SCOPE)
-            self.assertTrue(all(row[key] is None for key in REDACTED_FIELDS
+            self.assertTrue(all(row[key] is None for key in PRIVATE_FIELDS
                                 for row in body["result"]["ranked_supported_findings"]))
             self.assertEqual(body["export_digest"], e["gate_result_sha256"])
             path = f"contents/.github/ci_gate_fixtures/review/main.tf?ref={sha}"
@@ -336,6 +336,41 @@ class PublishingTests(unittest.TestCase):
         malicious["ranked_supported_findings"][0]["secret"] = "synthetic secret"
         with self.assertRaisesRegex(ValueError, "Gate export schema"):
             public_projection(malicious)
+
+    def test_resource_catalog_exact_match_and_private_fields(self):
+        original = copy.deepcopy(self.g)
+        rows = original["ranked_supported_findings"]
+        rows[0].update(resource_type="aws_subnet", resource="aws_vpc.demonstration", source_path="main.tf")
+        original["unsupported_findings"][0]["resource_type"] = "aws_unapproved_type"
+        public = public_projection(original)
+        self.assertEqual(public["ranked_supported_findings"][0]["resource_type"], "aws_subnet")
+        self.assertIsNone(public["unsupported_findings"][0]["resource_type"])
+        for row in public["ranked_supported_findings"] + public["unsupported_findings"]:
+            self.assertTrue(all(row[field] is None for field in PRIVATE_FIELDS))
+        self.assertEqual(rows[0]["resource"], "aws_vpc.demonstration")
+        forged = copy.deepcopy(public)
+        forged["ranked_supported_findings"][0]["resource_type"] = "aws_unapproved_type"
+        e = dict(self.e, publication_fixture="review")
+        with self.assertRaisesRegex(ValueError, "outside allowlist"):
+            record(e, forged, PUBLIC_SCOPE, self.r["execution_digest"], self.r["export_digest"])
+
+    def test_v1_record_retains_original_bytes_on_v2_replay(self):
+        raw = copy.deepcopy(self.g)
+        raw["ranked_supported_findings"][0]["resource_type"] = "aws_subnet"
+        e = dict(self.e, publication_fixture="review")
+        args = self.r["execution_digest"], self.r["export_digest"]
+        previous = record(e, public_projection(raw, PUBLIC_SCOPE_V1), PUBLIC_SCOPE_V1, *args)
+        current = record(e, public_projection(raw), PUBLIC_SCOPE, *args)
+        records = {}
+        key = site.insert(records, previous)
+        self.assertEqual(site.insert(records, current), key)
+        self.assertEqual(records[key], previous)
+        with tempfile.TemporaryDirectory() as directory:
+            site.build(records, Path(directory), {key: b"Historical HTML"})
+            self.assertEqual((Path(directory) / key).read_bytes(), site.canonical(previous))
+            self.assertEqual((Path(directory) / key).with_name("report.html").read_bytes(), b"Historical HTML")
+        with self.assertRaisesRegex(ValueError, "Conflict"):
+            site.insert(records, dict(current, execution_digest="0" * 64))
 
     def test_fail_closed_before_feedback(self):
         original=copy.deepcopy(self.e)

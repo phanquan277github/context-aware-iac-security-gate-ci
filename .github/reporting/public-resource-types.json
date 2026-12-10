@@ -1,0 +1,10 @@
+{
+  "schema_version": "public-resource-types-v1",
+  "resource_types": [
+    "aws_instance",
+    "aws_s3_bucket",
+    "aws_subnet",
+    "aws_vpc",
+    "aws_vpc_security_group_ingress_rule"
+  ]
+}

@@ -1,5 +1,26 @@
 """Offline, dependency-free presentation of CI-4 disclosure-approved records."""
 from html import escape
+import re
+
+from publication_policy import public_resource_type
+from rule_guidance import CHECKOV_INDEX, RULE_GUIDANCE
+
+REDACTED = "Đã ẩn theo chính sách công bố (redacted)"
+NOT_EXPORTED = "Không có trong bản xuất đã lọc"
+TECHNICAL_KEYS = (
+    "internet_exposure", "public_access", "reachability", "resource_role", "privilege_impact",
+    "wildcard_action", "wildcard_resource", "encryption_missing", "logging_missing",
+)
+CLASSIFICATION = {
+    "scored": "Đã chấm điểm",
+    "unsupported_rule": "Ngoài phạm vi mô hình (unsupported)",
+    "unscorable_feature_extraction": "Trong phạm vi nhưng chưa chấm được (unscorable)",
+}
+FEATURE_STATES = {
+    "unknown": "unknown — thiếu bằng chứng tĩnh để kết luận",
+    "not_applicable": "not_applicable — đặc trưng không áp dụng cho rule này",
+}
+SOURCE_REPOSITORY = "https://github.com/phanquan277github/context-aware-iac-security-gate-ci"
 
 
 def display(value):
@@ -14,23 +35,73 @@ def facts(items):
     return "<dl>" + "".join(f"<dt>{h(key)}</dt><dd>{h(value)}</dd>" for key, value in items) + "</dl>"
 
 
-def finding(item):
+def source_href(record, item):
+    """Link only to locations already disclosed by the verified CI-4 artifact."""
+    sha = record.get("scanned_commit_sha")
+    start, end = item["line_start"], item["line_end"]
+    if (record.get("scan_complete") is not True or not isinstance(sha, str) or not re.fullmatch(r"[a-f0-9]{40}", sha)
+            or sha != record.get("input_commit_sha") or item["source_path"] != "main.tf"
+            or type(start) is not int or type(end) is not int or not 1 <= start <= end <= 2**20):
+        return None
+    kind = (record.get("context_provenance") or {}).get("assessment_type")
+    fixture = record.get("publication_fixture")
+    if kind == "fixture" and fixture in {"pass", "review", "error", "ci5"}:
+        path = f".github/ci_gate_fixtures/{fixture}/main.tf"
+    elif kind in {"automatic_pr", "automatic_push", "on_demand_pr"}:
+        path = "terraform/main.tf"
+    else:
+        return None
+    return f"{SOURCE_REPOSITORY}/blob/{sha}/{path}#L{start}-L{end}"
+
+
+def finding(item, record, *, public_projection, authorized_links=None):
+    guidance = RULE_GUIDANCE.get(item["check_id"])
+    rule = item["check_id"] or "Không có mã rule trong bản xuất"
+    title = guidance[0] if guidance else item["check_name"] if not public_projection else None
     location = item["source_path"]
-    if location:
-        location += f" · {item['line_start']}–{item['line_end']}"
-    details = [
-        ("Finding ID", item["finding_id"]), ("Loại tài nguyên", item["resource_type"]),
-        ("Tài nguyên", item["resource"]), ("Vị trí", location),
-        ("Mức nghiêm trọng D-022", item["severity_numeric"]),
+    if location and item["line_start"] is not None and item["line_end"] is not None:
+        location = f"{location} · dòng {item['line_start']}–{item['line_end']}"
+    metadata = [
+        ("Loại tài nguyên", item["resource_type"]), ("Địa chỉ tài nguyên", item["resource"]),
+        ("Vị trí nguồn", location),
     ]
+    details = [("Finding ID", item["finding_id"]), ("Phân loại", CLASSIFICATION[item["classification"]])]
+    for label, value in metadata:
+        if public_projection:
+            value = (public_resource_type(value) if label == "Loại tài nguyên" else None) or REDACTED
+        details.append((label, value if value is not None else NOT_EXPORTED))
+    summary = ""
+    context = ""
     if item["classification"] == "scored":
-        details.extend([("Điểm ưu tiên ML", item["priority_score"]),
+        details.extend([("Mức nghiêm trọng D-022", item["severity_numeric"]),
+                        ("Điểm ưu tiên ML", item["priority_score"]),
                         ("Hạng kỳ vọng", item["priority_rank_expected"]),
                         ("Số finding đồng hạng", item["priority_tie_group_size"])])
+        if item["priority_tie_group_size"] > 1:
+            summary = ("<p>Các finding có cùng điểm dùng chung hạng kỳ vọng, là trung bình các vị trí "
+                       "mà nhóm chiếm. Mỗi Finding ID vẫn được hiển thị riêng.</p>")
+        features = item["context_features"]
+        context = "<h4>Ngữ cảnh kỹ thuật dùng khi chấm điểm</h4>" + facts(
+            (key, FEATURE_STATES.get(features[key], features[key])) for key in TECHNICAL_KEYS if key in features)
     else:
         details.append(("Lý do", item["unsupported_reason"]))
-    return (f"<article><h3>{h(item['check_id'])}</h3><p>{h(item['check_name'])}</p>"
-            + facts(details) + "</article>")
+        context = "<p>Bản xuất không có điểm, hạng và vector context cho finding này.</p>"
+    remediation = ""
+    if guidance:
+        _, issue, steps, source = guidance
+        remediation = (f"<p><strong>Vấn đề kiểm tra</strong> {h(issue)}</p>"
+                       f"<p><strong>Gợi ý khắc phục</strong> {h(steps)}</p>"
+                       f'<p><a href="{h(source)}">Tài liệu AWS</a> · '
+                       f'<a href="{CHECKOV_INDEX}">Danh mục rule Checkov</a></p>')
+    elif item["check_id"]:
+        remediation = (f'<p>Chưa có hướng dẫn theo rule trong danh mục báo cáo. '
+                       f'<a href="{CHECKOV_INDEX}">Tra cứu trong danh mục Checkov</a>.</p>')
+    href = None
+    if not public_projection:
+        href = source_href(record, item) if authorized_links is None else authorized_links.get(item["finding_id"])
+    link = f'<p><a href="{h(href)}">Mở vị trí tại commit đã quét</a></p>' if href else ""
+    heading = f"<h3>{h(rule)} · {h(title)}</h3>" if title else f"<h3>{h(rule)}</h3>"
+    return "<article>" + heading + facts(details) + link + remediation + summary + context + "</article>"
 
 
 STYLE = """
@@ -59,7 +130,7 @@ def conclusion(record):
     return "Chưa xác minh được kết quả Gate. Xem bước lỗi của wrapper."
 
 
-def html_report(record, result, execution_digest, export_digest):
+def html_report(record, result, execution_digest, export_digest, *, public_projection=False, authorized_links=None):
     sections = []
     def section(title, content):
         sections.append(f"<section><h2>{h(title)}</h2>{content}</section>")
@@ -91,12 +162,15 @@ def html_report(record, result, execution_digest, export_digest):
     empty = "<p>Không có finding trong nhóm này.</p>" if result else "<p>Không có chi tiết đã xác minh.</p>"
     scored = result["ranked_supported_findings"] if result else []
     others = result["unsupported_findings"] if result else []
-    section("Finding đã xếp hạng", "".join(map(finding, scored)) or empty)
-    section("Finding chưa có điểm ML", "<p>Các finding này vẫn cần được xem xét.</p>" +
-            ("".join(map(finding, others)) or empty))
-    section("Đặc trưng ngữ cảnh theo finding", "".join(
-        f"<article><h3>{h(i['check_id'])} · {h(i['finding_id'])}</h3>{facts(i['context_features'].items())}</article>"
-        for i in scored) or empty)
+    def render_findings(items):
+        return "".join(finding(item, record, public_projection=public_projection,
+                               authorized_links=authorized_links) for item in items) or empty
+
+    section("Finding đã xếp hạng", render_findings(scored))
+    section("Finding chưa có điểm ML", "<p>Unsupported là rule ngoài phạm vi mô hình. "
+            "Unscorable là finding thuộc phạm vi nhưng chưa trích xuất được đầu vào đủ điều kiện để chấm. "
+            "Cả hai vẫn nằm trong danh sách cần xem xét.</p>" +
+            render_findings(others))
     section("Chẩn đoán", facts([("Bước lỗi wrapper", record.get("failure_stage")),
                                 ("Exit của tiến trình", record.get("process_exit_code")),
                                 ("Fixture expectation", record.get("fixture_expectation"))] +
@@ -108,15 +182,16 @@ def html_report(record, result, execution_digest, export_digest):
                                     ("gate-result.json đã lọc", export_digest),
                                     ("execution.json", execution_digest)]))
     section("Giới hạn", "<p>Điểm ML biểu thị mức ưu tiên tương đối. Việc đánh giá hiệu năng khoa học "
-            "dùng kết quả OOF riêng. Mức severity hiển thị lấy từ bảng D-022. N/A biểu thị thông tin "
-            "vắng mặt hoặc đã lược khỏi bản công bố. Trạng thái wrapper ở thời điểm tạo artifact; "
+            "dùng kết quả OOF riêng. Mức severity hiển thị lấy từ bảng D-022. N/A ở thông tin thực thi biểu thị giá trị không có trong bản ghi. Trạng thái wrapper ở thời điểm tạo artifact; "
             "xem bước cuối của job để xác nhận upload.</p>")
+    title = ("Public Report" if public_projection else
+             "Authorized Report · Chỉ sử dụng cục bộ" if authorized_links is not None else "Báo cáo kiểm tra Terraform")
     return ('<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" '
             'content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">'
             '<title>Báo cáo Security Gate</title><style>' + STYLE + '</style><main><header>'
-            '<p>Security Gate · ADVISORY_ONLY</p><h1>Báo cáo kiểm tra Terraform</h1>'
-            f'<strong>{h(record.get("gate_status"))}</strong></header>' + "".join(sections) + '</main></html>\n')
+            '<p>Security Gate · ADVISORY_ONLY</p>'
+            f'<h1>{h(title)}</h1><strong>{h(record.get("gate_status"))}</strong></header>' + "".join(sections) + '</main></html>\n')
 
 
 def markdown(record, result):
@@ -144,5 +219,7 @@ def markdown(record, result):
     if result and result["ranked_supported_findings"]:
         lines.extend(["", "| Quy tắc | Hạng | Điểm ưu tiên |", "|---|---:|---:|"])
         for item in result["ranked_supported_findings"][:5]:
-            lines.append(f"| {item['check_id'] or 'N/A'} | {item['priority_rank_expected']} | {item['priority_score']} |")
+            guidance = RULE_GUIDANCE.get(item["check_id"])
+            label = f"{item['check_id']} · {guidance[0]}" if guidance else item["check_id"] or "N/A"
+            lines.append(f"| {label} | {item['priority_rank_expected']} | {item['priority_score']} |")
     return "\n".join(lines) + "\n"

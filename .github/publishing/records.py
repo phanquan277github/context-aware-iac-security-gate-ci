@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "reporting"), str(HERE.parent)]
 import business_context as bc
+from publication_policy import PRIVATE_FIELDS, public_resource_type
 from render import html_report
 
 REPO = "phanquan277github/context-aware-iac-security-gate-ci"
@@ -26,10 +27,12 @@ MODEL_ID = "rf_severity_context_deployment_v1"
 MANIFEST = "e9c723e256dfbe31ea927ad74990686b94b2f8d7831bc7c665b55ba109a73fa2"
 # Fixed digests/descriptors validate old gh-pages records only.
 LEGACY = json.loads((HERE / "legacy-record-scopes.json").read_bytes())
-PUBLIC_SCOPE = "public-repository-v1"
+PUBLIC_SCOPE_V1 = "public-repository-v1"
+PUBLIC_SCOPE = "public-repository-v2"
+PUBLIC_SCOPES = {PUBLIC_SCOPE_V1, PUBLIC_SCOPE}
 MAX_PUBLIC_FINDINGS = 64
 FIXTURES = {"pass", "review", "error", "ci5"}
-REDACTED_FIELDS = ("check_name", "resource_type", "resource", "source_path", "line_start", "line_end")
+REDACTED_FIELDS = (*PRIVATE_FIELDS, "resource_type")
 SCHEMA = Draft202012Validator(json.loads((HERE.parent/"reporting/gate-result-v1.schema.json").read_bytes()))
 EXIT = {"PASS": 0, "REVIEW": 10, "ERROR": 20}
 STAGES = ("terraform_init","terraform_validate","checkov_scan","feature_extraction","model_scoring")
@@ -90,19 +93,23 @@ def package(blob, expected):
     return data
 
 
-def public_projection(result):
+def public_projection(result, scope=PUBLIC_SCOPE):
     if result is None:
         return None
     need(SCHEMA.is_valid(result), "Gate export schema does not allow public reporting")
-    # Review projection exposes stable IDs and policy values, never source-derived text.
+    need(scope in PUBLIC_SCOPES, "Invalid public projection scope")
     public = dict(result)
     for group in ("ranked_supported_findings", "unsupported_findings"):
-        public[group] = [dict(row, **dict.fromkeys(REDACTED_FIELDS)) for row in result[group]]
+        public[group] = [
+            dict(row, **dict.fromkeys(PRIVATE_FIELDS),
+                 resource_type=public_resource_type(row["resource_type"]) if scope == PUBLIC_SCOPE else None)
+            for row in result[group]
+        ]
     return public
 
 
 def validate(e,g,scope):
-    need((scope == PUBLIC_SCOPE or scope in LEGACY) and e["schema_version"]=="ci4-advisory-execution-v1" and
+    need((scope in PUBLIC_SCOPES or scope in LEGACY) and e["schema_version"]=="ci4-advisory-execution-v1" and
          e["enforcement"]=="ADVISORY_ONLY","Execution schema or scope")
     for k in ("github_run_id","github_run_number","github_run_attempt"):
         need(positive(e[k]),"Invalid execution identity")
@@ -115,7 +122,7 @@ def validate(e,g,scope):
     need(e.get("pr_number") is None or positive(e["pr_number"]),"Invalid PR")
     if e.get("process_exit_code") is not None:
         need(type(e["process_exit_code"]) is int and -1<=e["process_exit_code"]<=255,"Process code")
-    general = scope == PUBLIC_SCOPE
+    general = scope in PUBLIC_SCOPES
     fixture = e.get("publication_fixture") if general else scope
     if general:
         if e.get("trigger_event") == "workflow_dispatch" and e.get("pr_number") is None:
@@ -193,7 +200,9 @@ def validate(e,g,scope):
     seen=set()
     for r in scored+others:
         if general:
-            need(all(r[key] is None for key in REDACTED_FIELDS), "Public finding includes source details")
+            fields = REDACTED_FIELDS if scope == PUBLIC_SCOPE_V1 else PRIVATE_FIELDS
+            need(all(r[key] is None for key in fields), "Public finding includes source details")
+            need(r["resource_type"] == public_resource_type(r["resource_type"]), "Public resource type outside allowlist")
         else:
             desc = LEGACY[scope]["descriptors"].get(r["check_id"])
             need(desc is not None and [r[k] for k in ("check_name", "resource_type", "source_path")] ==
@@ -226,7 +235,7 @@ fixture_expectation context_profile_id terraform_artifact_sha256""".split()
 def record(e,g,scope,source_sha,export_sha):
     validate(e,g,scope)
     public={k:e.get(k) for k in FIELDS}
-    if scope == PUBLIC_SCOPE and e.get("publication_fixture") is not None:
+    if scope in PUBLIC_SCOPES and e.get("publication_fixture") is not None:
         public["publication_fixture"] = e["publication_fixture"]
     if "context_provenance" in e:
         public["context_provenance"] = e["context_provenance"]

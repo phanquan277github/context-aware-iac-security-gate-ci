@@ -1,8 +1,6 @@
 """Produce CI-4 artifacts from a single verified Gate snapshot (or wrapper diagnostics)."""
 import argparse
-import csv
 from datetime import datetime, timedelta
-import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +12,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import ci_gate as gate
+from publication_policy import PRIVATE_FIELDS, public_resource_type
 from render import html_report, markdown
 
 STAGES = ("terraform_init", "terraform_validate", "checkov_scan", "feature_extraction", "model_scoring")
@@ -38,28 +37,15 @@ def history_name(record):
     return f"security-gate-{utc(record['started_utc']):%Y%m%dT%H%M%SZ}_run-{run}_attempt-{attempt}"
 
 
-def public_result(doc, raw_digest, bundle, fixture, provenance=None):
-    runtime = bundle / "runtime"
-    severity = gate.regular(runtime / "results/main_benchmark/severity_mapping_v1.csv").decode()
-    titles = {r["check_id"]: r["check_name"] for r in csv.DictReader(io.StringIO(severity))}
-    types = set(re.findall(r"resource_type: (aws_[a-z0-9_]+),",
-                           gate.regular(runtime / "dataset/main/context/resource_role_taxonomy.yaml").decode()))
+def public_result(doc, raw_digest, provenance=None):
     def finding(row, scored):
         rule = row["check_id"]
         check_id = rule if re.fullmatch(r"CKV2?_AWS_[0-9]{1,6}", rule) else None
-        resource_type = row.get("resource_type")
-        # Free-text titles and identifiers can carry secrets even if syntactically valid.
-        # Disclose only a matching frozen title, and an identifier from the public fixture.
-        name = titles.get(rule)
-        resource = row.get("resource") if fixture and row.get("resource") == "aws_vpc.demonstration" else None
-        path = "main.tf" if row["source_path"] == "main.tf" else None
+        # The downloadable CI artifact follows the same boundary as Pages.
         return {
             "finding_id": row["finding_id"], "check_id": check_id,
-            "check_name": name if name == row["check_name"] else None,
-            "resource_type": resource_type if isinstance(resource_type, str) and resource_type in types else None,
-            "resource": resource, "source_path": path,
-            "line_start": row["line_start"] if path and row["line_end"] <= 2**20 else None,
-            "line_end": row["line_end"] if path and row["line_end"] <= 2**20 else None,
+            **dict.fromkeys(PRIVATE_FIELDS),
+            "resource_type": public_resource_type(row.get("resource_type")),
             "classification": "scored" if scored else row["unsupported_reason"].lower(),
             "severity_numeric": row["severity_numeric"] if scored else None,
             "context_features": row["context_features"] if scored else None,
@@ -154,7 +140,7 @@ def file_set(record, result, *, diagnostic=False):
         files["report.html"] = ('<!doctype html><meta charset="utf-8"><title>Security Gate</title><pre>'
                                 + escape(text) + '</pre>').encode()
     else:
-        files["report.html"] = html_report(record, result, execution_hash, export_hash).encode()
+        files["report.html"] = html_report(record, result, execution_hash, export_hash, public_projection=True).encode()
         files["report.md"] = markdown(record, result).encode()
     files["checksums.sha256"] = "".join(f"{gate.sha(files[n])}  {n}\n" for n in sorted(files)).encode()
     return files
@@ -163,8 +149,7 @@ def file_set(record, result, *, diagnostic=False):
 def generate(args, env):
     record, doc = prepare(args, env)
     try:
-        result = public_result(doc, record["gate_json_sha256"], args.bundle,
-                               gate.assessment_type(env) == "fixture",
+        result = public_result(doc, record["gate_json_sha256"],
                                record.get("context_provenance")) if doc is not None else None
         files = file_set(record, result)
     except (ValueError, OSError, KeyError, TypeError, OverflowError, RuntimeError, ImportError):

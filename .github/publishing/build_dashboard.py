@@ -9,7 +9,8 @@ import sys
 import tempfile
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from records import HERE, LEGACY, PUBLIC_SCOPE, REPO, digest, html_report, need, parse, public_projection, record
+from records import (HERE, LEGACY, PUBLIC_SCOPE, PUBLIC_SCOPE_V1, PUBLIC_SCOPES, REPO,
+                     digest, html_report, need, parse, public_projection, record)
 from publisher import unpack_env
 
 KEY=re.compile(r"reports/([1-9][0-9]{0,19})/attempt-([1-9][0-9]{0,19})/record.json")
@@ -31,13 +32,15 @@ def insert(records,r):
     path=f"reports/{e['github_run_id']}/attempt-{e['github_run_attempt']}/record.json"
     if path in records and canonical(records[path]) != canonical(r):
         previous = records[path]
-        if previous["scope"] in LEGACY and r["scope"] == PUBLIC_SCOPE:
+        if previous["scope"] in {*LEGACY, PUBLIC_SCOPE_V1} and r["scope"] in PUBLIC_SCOPES:
             previous_execution = dict(previous["execution"])
             if "publication_fixture" in e:
                 previous_execution["publication_fixture"] = e["publication_fixture"]
-            projection = record(previous_execution, public_projection(previous["result"]), PUBLIC_SCOPE,
-                                previous["execution_digest"], previous["export_digest"])
-            if canonical(projection) == canonical(r):
+            def historical_projection(execution, entry):
+                return record(execution, public_projection(entry["result"], PUBLIC_SCOPE_V1), PUBLIC_SCOPE_V1,
+                              entry["execution_digest"], entry["export_digest"])
+
+            if canonical(historical_projection(previous_execution, previous)) == canonical(historical_projection(e, r)):
                 return path  # Same artifact replayed under the new policy. Keep historical bytes.
         raise ValueError("Conflict for existing run/attempt")
     records[path]=r
@@ -69,7 +72,8 @@ def build(records, site, historical_html=None, previous_index=None, historical_a
         dst.write_bytes(canonical(r))
         html = historical_html.get(key)
         if html is None:
-            html = html_report(e, r["result"], r["execution_digest"], r["export_digest"]).encode()
+            html = html_report(e, r["result"], r["execution_digest"], r["export_digest"],
+                               public_projection=r["scope"] in PUBLIC_SCOPES).encode()
         dst.with_name("report.html").write_bytes(html)
         history.append({**e, "report_url": key.replace("record.json", "report.html"),
                         "actions_url": f"https://github.com/{REPO}/actions/runs/{e['github_run_id']}/attempts/{e['github_run_attempt']}"})

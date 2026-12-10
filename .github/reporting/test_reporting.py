@@ -41,6 +41,61 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn("<script", html)
         self.assertNotIn('src="https:', html)
 
+    def test_reporting_keeps_two_tied_findings_and_explains_public_metadata(self):
+        from copy import deepcopy
+        import render
+        row = dict(check_id="CKV_AWS_130", finding_id="a"*64, check_name="scanner title",
+                   resource_type="aws_subnet", resource="aws_subnet.private-test[0]", source_path="main.tf",
+                   line_start=10, line_end=14, classification="scored", severity_numeric=2,
+                   priority_score=0.5, priority_rank_expected=1.5, priority_tie_group_size=2,
+                   context_features={"internet_exposure":"unknown", "reachability":"internet",
+                                     "logging_missing":"not_applicable"}, unsupported_reason=None)
+        other = dict(row, finding_id="b"*64, resource="aws_subnet.private-test[1]")
+        unsupported = dict(row, check_id="CKV_AWS_126", finding_id="c"*64, classification="unsupported_rule",
+                           priority_score=None, priority_rank_expected=None, context_features=None,
+                           unsupported_reason="UNSUPPORTED_RULE")
+        unscorable = dict(unsupported, finding_id="d"*64, classification="unscorable_feature_extraction",
+                          unsupported_reason="UNSCORABLE_FEATURE_EXTRACTION")
+        result = {"ranked_supported_findings":[row,other], "unsupported_findings":[unsupported,unscorable],
+                  "execution_status":{}}
+        snapshot = deepcopy(result)
+        ref = "2"*40
+        record = dict(wrapper_status="REVIEW", wrapper_exit_code=10, gate_status="REVIEW", gate_exit_code=10,
+                      github_run_id=15, github_run_attempt=1, artifact_name="security-gate", scan_complete=True,
+                      input_commit_sha=ref, scanned_commit_sha=ref,
+                      context_provenance={"assessment_type":"automatic_push"})
+        public = html_report(record, result, None, None, public_projection=True)
+        self.assertEqual(result, snapshot)
+        for finding_id in ("a"*64, "b"*64, "c"*64, "d"*64):
+            self.assertIn(finding_id, public)
+        self.assertEqual(public.count("Subnet tự động cấp IPv4 công khai"),2)
+        self.assertEqual(public.count("Ngữ cảnh kỹ thuật dùng khi chấm điểm"),2)
+        for phrase in (render.REDACTED, "map_public_ip_on_launch = false", "unknown — thiếu bằng chứng",
+                       "not_applicable — đặc trưng không áp dụng", "hạng kỳ vọng", "unsupported", "unscorable"):
+            self.assertIn(phrase, public)
+        self.assertNotIn("aws_subnet.private-test", public)
+        self.assertNotIn("main.tf", public)
+        self.assertNotIn("scanner title", public)
+        self.assertNotIn("/blob/",public)
+        self.assertIn("Subnet tự động cấp IPv4 công khai",render.markdown(record,result))
+
+    def test_artifact_source_link_requires_disclosed_location_and_exact_commit(self):
+        import render
+        ref = "2"*40
+        record = dict(scanned_commit_sha=ref, input_commit_sha=ref, scan_complete=True,
+                      context_provenance={"assessment_type":"automatic_push"})
+        finding = dict(source_path="main.tf",line_start=10,line_end=14)
+        self.assertTrue(render.source_href(record,finding).endswith(f"/blob/{ref}/terraform/main.tf#L10-L14"))
+        for changes in [dict(scanned_commit_sha="3"*40),dict(scanned_commit_sha="main"),dict(scan_complete=False),
+                        dict(context_provenance=None)]:
+            self.assertIsNone(render.source_href(dict(record,**changes), finding))
+        for changes in [dict(source_path=None),dict(source_path="claude.tf"),dict(source_path="../main.tf"),
+                        dict(line_start=None),dict(line_end=1)]:
+            self.assertIsNone(render.source_href(record, dict(finding,**changes)))
+        record.update(context_provenance={"assessment_type":"fixture"}, publication_fixture="review")
+        self.assertTrue(render.source_href(record,finding).endswith(
+            f"/blob/{ref}/.github/ci_gate_fixtures/review/main.tf#L10-L14"))
+
     @unittest.skipUnless(os.getenv("CI4_HOSTED_PARENT"), "requires the original CI-3B3 metadata")
     def test_three_historical_executions_without_invented_details(self):
         found = set()
@@ -151,7 +206,8 @@ class GateReportTests(unittest.TestCase):
             control = self.base / "control"
             entrypoint = control / ".github/reporting/generate_report.py"
             entrypoint.parent.mkdir(parents=True)
-            for name in ("generate_report.py", "render.py", "gate-result-v1.schema.json"):
+            for name in ("generate_report.py", "render.py", "rule_guidance.py", "publication_policy.py",
+                         "public-resource-types.json", "gate-result-v1.schema.json"):
                 shutil.copyfile(HERE / name, entrypoint.parent / name)
             for name in ("ci_gate.py", "business_context.py", "push_assessment.py"):
                 shutil.copyfile(HERE.parent / name, entrypoint.parent.parent / name)

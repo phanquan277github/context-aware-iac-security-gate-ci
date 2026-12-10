@@ -36,6 +36,11 @@
 /.github/reporting/*
 !/.github/reporting/generate_report.py
 !/.github/reporting/render.py
+!/.github/reporting/rule_guidance.py
+!/.github/reporting/publication_policy.py
+!/.github/reporting/public-resource-types.json
+!/.github/reporting/export_authorized_report.py
+!/.github/reporting/test_authorized_report.py
 !/.github/reporting/test_reporting.py
 !/.github/reporting/gate-result-v1.schema.json
 
