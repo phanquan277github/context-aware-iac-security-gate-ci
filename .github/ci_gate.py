@@ -244,21 +244,32 @@ def github_reader(repo, env):
     return fetch
 
 
+def push_context_signal(event, fetch):
+    run = event["workflow_run"]
+    branch, commit = push.source_identity(run, event["repository"]["id"])
+    # GitHub applies the branch workflow's paths filter. Verify those bytes match the
+    # main-controlled signal, even though the signal job itself has only read access.
+    file = fetch(f"contents/{push.SIGNAL_PATH}?ref={commit}")
+    expected = regular(CONTROL / "workflows" / Path(push.SIGNAL_PATH).name, 4096)
+    require(file["type"] == "file" and file["encoding"] == "base64"
+            and type(file["size"]) is int and 0 < file["size"] <= 4096, "Unexpected push signal workflow file")
+    signal = base64.b64decode("".join(file["content"].splitlines()), validate=True)
+    legacy = sha(signal) == push.LEGACY_SIGNAL_SHA256
+    require(len(signal) == file["size"] and (signal == expected or legacy),
+            "Push signal workflow differs from trusted main")
+    experimental = branch != "main" and not legacy and push.context_changed(fetch, run)
+    return branch, commit, experimental
+
+
 def resolve_push(env, fetch=None):
     require(env.get("GITHUB_EVENT_NAME") == "workflow_run" and env.get("GITHUB_REF") == "refs/heads/main",
             "Push assessment requires the trusted main workflow")
     event = event_payload(env)
     repo = event["repository"]
-    branch, commit = push.source_identity(event["workflow_run"], repo["id"])
-    reader = github_reader(repo, env)
-    fetch = fetch if fetch is not None else reader
-    # GitHub applies the branch workflow's paths filter. Verify those bytes match the
-    # main-controlled signal, even though the signal job itself has only read access.
-    file = fetch(f"contents/{push.SIGNAL_PATH}?ref={commit}")
-    expected = regular(CONTROL / "workflows" / Path(push.SIGNAL_PATH).name, 4096)
-    require(file["type"] == "file" and file["encoding"] == "base64" and file["size"] == len(expected)
-            and base64.b64decode("".join(file["content"].splitlines()), validate=True) == expected,
-            "Push signal workflow differs from trusted main")
+    fetch = fetch if fetch is not None else github_reader(repo, env)
+    branch, commit, experimental = push_context_signal(event, fetch)
+    if experimental:
+        return commit
     try:
         covered = push.has_eligible_pr(fetch, repo, branch, commit)
     except (KeyError, OSError, TypeError, ValueError):
@@ -291,18 +302,23 @@ def assessment_type(env):
     return None
 
 
-def trusted_context(env):
+def trusted_context(env, fetch=None):
     kind = assessment_type(env)
     revision = env.get("GITHUB_SHA", "")
     if kind in {"automatic_pr", "automatic_push"}:
         data = regular(CONTROL.parent / bc.CONFIG, 4096)
-        context = bc.values(strict_json(data))
         if kind == "automatic_push":
+            require(env.get("GITHUB_REF") == "refs/heads/main", "Push context requires the trusted main workflow")
             event = event_payload(env)
-            branch, commit = push.source_identity(event["workflow_run"], event["repository"]["id"])
-            info = bc.provenance(kind, revision, config_sha=sha(data), expected_head=commit, source_branch=branch)
+            fetch = fetch if fetch is not None else github_reader(event["repository"], env)
+            branch, commit, experimental = push_context_signal(event, fetch)
+            if experimental:
+                data = bc.configuration_bytes(fetch, commit)
+            info = bc.provenance(kind, revision, config_sha=sha(data), expected_head=commit, source_branch=branch,
+                                 experimental=experimental)
         else:
             info = bc.provenance(kind, revision, config_sha=sha(data))
+        context = bc.values(strict_json(data))
     elif kind == "on_demand_pr":
         context = bc.values({k: env.get("CI_INPUT_" + k.upper()) for k in CONTEXT_KEYS})
         expected = env.get("CI_EXPECTED_HEAD", "")

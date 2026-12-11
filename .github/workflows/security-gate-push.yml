@@ -3,7 +3,7 @@ name: Security Gate push signal
 on:
   push:
     branches: ['**', '!gh-pages']
-    paths: ['terraform/**']
+    paths: ['terraform/**', 'config/business-context.json']
 
 permissions:
   contents: read
@@ -18,21 +18,52 @@ jobs:
       AFTER: ${{ github.event.after }}
       DELETED: ${{ github.event.deleted }}
     steps:
-      - name: Confirm a Terraform tree change
+      - name: Confirm a Terraform or workload context change
+        id: changes
         shell: bash
         run: |
           [[ "$DELETED" != true && "$AFTER" =~ ^[0-9a-f]{40}$ && "$AFTER" == "$GITHUB_SHA" ]]
           [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]]
-          # For a new branch GitHub's push paths filter determines the comparison base.
-          if [[ "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
-            read_tree() {
-              gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" --jq 'if .truncated then error("Incomplete commit tree") else [.tree[] | select(.path == "terraform") | [.mode,.sha]] | tostring end'
-            }
-            before="$(read_tree "$BEFORE")"
-            after="$(read_tree "$AFTER")"
-            if [[ "$before" == "$after" ]]; then
-              echo 'No effective change under terraform/.'
-              exit 1
+          read_entry() {
+            gh api "repos/$GITHUB_REPOSITORY/git/trees/$1" --jq \
+              'if .truncated then error("Incomplete commit tree") else [.tree[] | select(.path == "'"${2}"'") | [.mode,.sha]] | .[0] // [] | join(" ") end'
+          }
+          read_context_blob() {
+            local entry
+            entry="$(read_entry "$1" config)" || return
+            if [[ "$entry" == 040000\ * ]]; then
+              read_entry "${entry#* }" business-context.json
+            else
+              printf '%s\n' "$entry"
             fi
+          }
+          base="$BEFORE"
+          terraform_changed=no
+          if [[ "$base" == 0000000000000000000000000000000000000000 ]]; then
+            # Preserve Terraform branch-creation behavior. Establish the fork point
+            # separately to identify whether the new branch supplied its own context.
+            terraform_changed=yes
+            if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+              base="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...${AFTER}?per_page=1" --jq .merge_base_commit.sha)"
+              [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+            fi
+          else
+            before="$(read_entry "$base" terraform)"
+            after="$(read_entry "$AFTER" terraform)"
+            [[ "$before" == "$after" ]] || terraform_changed=yes
           fi
-          echo 'Terraform push signal. The default-branch workflow handles the scan.'
+          context_changed=no
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            before_context="$(read_context_blob "$base")"
+            after_context="$(read_context_blob "$AFTER")"
+            [[ "$before_context" == "$after_context" ]] || context_changed=yes
+          fi
+          if [[ "$terraform_changed" == no && "$context_changed" == no ]]; then
+            echo 'No effective Terraform or workload context change.'
+            exit 1
+          fi
+          printf 'context=%s\n' "$context_changed" >> "$GITHUB_OUTPUT"
+
+      - name: Mark workload context change
+        if: steps.changes.outputs.context == 'yes'
+        run: echo 'The trusted main workflow must read the context at the pushed commit.'

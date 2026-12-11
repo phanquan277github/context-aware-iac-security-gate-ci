@@ -1,5 +1,16 @@
 /* The history index is mutable. Individual run/attempt reports are immutable. */
 const el = id => document.getElementById(id);
+const timeFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Ho_Chi_Minh", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+});
+function displayTime(value) {
+  if (!value) return "N/A";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "N/A";
+  const parts = Object.fromEntries(timeFormatter.formatToParts(date).map(({type,value}) => [type,value]));
+  return parts.day + "/" + parts.month + "/" + parts.year + " " + parts.hour + ":" + parts.minute + ":" + parts.second;
+}
 const tag = (name, text) => {
   const node = document.createElement(name);
   node.textContent = text;
@@ -18,7 +29,8 @@ const labels = {automatic_push: "Push Assessment", automatic_pr: "PR tự độn
 const source = row => labels[row.context_provenance?.assessment_type] ||
   (row.trigger_event === "workflow_run" ? labels.automatic_pr : labels.fixture);
 const sourceDetails = row => source(row) + (row.pr_number ? " #" + row.pr_number : "") +
-  (row.context_provenance?.source_branch ? " · " + row.context_provenance.source_branch : "");
+  (row.context_provenance?.source_branch ? " · " + row.context_provenance.source_branch : "") +
+  (row.context_provenance?.context_source === "workload_branch_experiment" ? " · Context thử nghiệm" : "");
 const status = row => row.gate_status || "Diagnostic";
 const states = ["PASS", "REVIEW", "ERROR"];
 let rows = [];
@@ -84,7 +96,7 @@ function drawHistory() {
   for (const row of visible) {
     const tr = tag("tr", "");
     const counts = row.counts ? countKeys.slice(0,3).map(key => row.counts[key]).join(" / ") : "N/A";
-    const facts = [row.started_utc, status(row) + " / " + row.wrapper_status, runKey(row),
+    const facts = [displayTime(row.started_utc), status(row) + " / " + row.wrapper_status, runKey(row),
       sourceDetails(row), context(row), counts];
     tr.append(...facts.map(value => tag("td", value)));
     tr.children[1].className = status(row);
@@ -106,7 +118,7 @@ function drawOverview() {
     el("stats").append(box);
   }
   const latest = rows[0];
-  el("latest").textContent = latest ? status(latest) + " · " + latest.started_utc + " · Run " + runKey(latest) :
+  el("latest").textContent = latest ? status(latest) + " · Thời gian (UTC+7) " + displayTime(latest.started_utc) + " · Run " + runKey(latest) :
     "Chưa có báo cáo đã công bố.";
   const complete = rows.filter(row => row.scan_complete && ["PASS","REVIEW"].includes(row.gate_status));
   const sum = key => complete.reduce((n,row) => n + row.counts[key], 0);
@@ -140,6 +152,8 @@ function pairDetails(row, side) {
   const list = tag("dl","");
   const counts = row.counts;
   const details = [["Run / attempt",runKey(row)], ["PR",row.pr_number ? "#" + row.pr_number : null],
+    ["Thời gian (UTC+7) · Bắt đầu",displayTime(row.started_utc)],
+    ["Thời gian (UTC+7) · Kết thúc",displayTime(row.finished_utc)],
     ["Commit đã quét",row.scanned_commit_sha],["Terraform SHA-256",row.terraform_artifact_sha256],
     ["Loại đánh giá",sourceDetails(row)],["Business context",context(row)],["Model",row.deployment_model_id],
     ["Model SHA-256",row.model_sha256],["Runtime commit",row.trusted_runtime_commit_sha],
@@ -251,8 +265,8 @@ async function refresh() {
     drawOverview();
     updateSelectors();
     compareSelection();
-    const summary = "Lần kiểm tra thành công " + new Date().toISOString() + " · Bản lịch sử sinh lúc " +
-      (next.generated ?? "không có trong phiên bản lịch sử này");
+    const summary = "Thời gian (UTC+7) · Kiểm tra thành công " + displayTime(new Date()) +
+      " · Bản lịch sử sinh lúc " + displayTime(next.generated);
     el("freshness").dataset.success = summary;
     el("freshness").textContent = summary;
   } catch (error) {

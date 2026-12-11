@@ -82,9 +82,9 @@ Publisher nhận sự kiện hoàn tất của **Security Gate advisory**, bao g
 3. Mở **Actions → Security Gate advisory** để đối chiếu SHA. Báo cáo đủ điều kiện xuất hiện trên Pages theo nguồn **Push Assessment**, kèm branch và commit. Lượt push độc lập không cần PR. Nếu có PR, luồng PR chính thức tiếp tục cập nhật comment cho đúng head.
 4. Nếu publisher báo **Publication skipped** hoặc lỗi xác minh, xem lý do trong **Publish advisory security report**. Gate outcome và artifact CI-4 vẫn có trong lượt Gate nếu upload thành công. Báo cáo công khai chứa rule ID, finding digest, phân loại, các giá trị feature trong schema, điểm và hạng. Loại tài nguyên của báo cáo mới lấy từ source đã xác minh. Địa chỉ, đường dẫn và span mặc định bị ẩn. Tiêu đề scanner được giữ riêng. Giới hạn hồ sơ công khai là 64 findings.
 
-Push signal chạy với token chỉ đọc. Với nhánh đã có, signal đối chiếu cây `terraform/` tại before/after để bỏ qua lượt có cây Terraform giống nhau. Với nhánh mới, GitHub xác định tập file thay đổi theo bộ lọc `paths` của push. Workflow Gate trên `main` xác minh signal và dùng chính revision điều khiển để đọc business context. Mã workflow ở commit push phải trùng signal trên revision điều khiển. Chỉ các blob trong `terraform/` của SHA đã pin được đưa vào Gate.
+Push signal chạy với token chỉ đọc. Nó theo dõi `terraform/**` và `config/business-context.json`. Khi push thay đổi config trên workload branch, Gate trên `main` tự động đánh giá với context **thử nghiệm** từ blob Git tại đúng commit được quét. Cập nhật nhánh với `main` để nhận push signal mới. Context chính thức vẫn nằm trên `main`. Push chỉ đổi Terraform vẫn dùng context chính thức. Các lượt thử nghiệm xuất hiện trên Dashboard khi đủ điều kiện công bố, kể cả khi không có PR.
 
-Nếu API cho thấy có PR mở cùng repo vào `main`, cùng branch và SHA, với thay đổi dưới `terraform/`, Gate ưu tiên luồng PR và ghi lý do bỏ qua push trước khi provision runtime. Hai lượt vẫn có thể xuất hiện nếu PR được mở hoặc cập nhật khi push đang chạy, hoặc API chưa cho đủ bằng chứng để bỏ qua. Terraform artifact hash có thể giống nhau giữa các lượt hợp lệ, ví dụ sau khi merge thay đổi vào `main` hoặc khi đánh giá lại với context khác. History lưu mỗi run/attempt và comment vẫn thuộc luồng PR chính thức.
+Với push dùng context chính thức, Gate ưu tiên PR mở cùng repository vào `main` nếu PR bao phủ đúng commit Terraform. Lượt thử nghiệm vẫn chạy riêng khi có PR. Hai lượt khác commit có thể so sánh nếu Terraform artifact SHA-256, runtime/model, findings và đặc trưng kỹ thuật tương thích, đồng thời business context khác nhau.
 
 ### Bật Pages và kiểm thử
 
@@ -103,7 +103,7 @@ Dashboard dùng tệp tĩnh và tải `history.json` qua HTTP. Bản mẫu cục
 
 | Loại đánh giá | Nguồn business context | Cập nhật comment chính thức |
 |---|---|---|
-| Push tự động | `config/business-context.json` tại commit điều khiển trên `main` | Chỉ xuất artifact và báo cáo Dashboard nếu đủ điều kiện |
+| Push tự động | Config tại commit điều khiển trên `main` hoặc config thử nghiệm tại commit được quét nếu push đổi config trên workload branch | Chỉ xuất artifact và báo cáo Dashboard nếu đủ điều kiện |
 | PR tự động | `config/business-context.json` tại commit điều khiển trên `main` | Có, nếu input thuộc phạm vi công bố và PR head còn khớp |
 | PR giả định | `workflow_dispatch` trên `main` với tuple và head SHA được chọn | Chỉ xuất artifact và báo cáo Dashboard nếu đủ điều kiện |
 | Fixture | `context_profile`, mặc định CTX01. CTX08 dùng với fixture `ci5` | Chỉ xuất artifact và báo cáo Dashboard nếu đủ điều kiện |
