@@ -197,6 +197,28 @@ class HistoryTests(unittest.TestCase):
                 row["finding_id"] = "0" * 64
                 self.assertIsNone(report.verified_public_locations(e, data, env))
 
+    def test_display_times_convert_to_vietnam_without_changing_utc_record(self):
+        from render import display_time, markdown
+        self.assertEqual(display_time("2026-12-31T17:00:00Z"), "01/01/2027 00:00:00")
+        self.assertEqual(display_time("2026-12-31T16:59:59.123456+00:00"), "31/12/2026 23:59:59")
+        for value in (None, "invalid", "2026-12-31T17:00:00"):
+            self.assertEqual(display_time(value), "N/A")
+        record = dict(started_utc="2026-11-30T16:59:59Z", finished_utc="2026-11-30T17:00:01+00:00",
+                      wrapper_status="REVIEW", wrapper_exit_code=10, duration_seconds=2.0,
+                      github_run_id=1, github_run_attempt=1, artifact_name="run-1")
+        before = record.copy()
+        for public, links in ((True, None), (False, {})):
+            html = html_report(record, None, "execution-hash", "export-hash",
+                               public_projection=public, authorized_links=links)
+            self.assertIn("Thời gian (UTC+7) · Bắt đầu", html)
+            self.assertIn("01/12/2026 00:00:01", html)
+            self.assertIn("30/11/2026 23:59:59", html)
+            self.assertIn("2 giây", html)
+            self.assertIn("execution-hash", html)
+            self.assertNotIn(record["started_utc"], html)
+        self.assertIn("Thời gian (UTC+7) · Kết thúc: 01/12/2026 00:00:01", markdown(record, None))
+        self.assertEqual(record, before)
+
     def test_artifact_source_link_requires_disclosed_location_and_exact_commit(self):
         import render
         ref = "2"*40

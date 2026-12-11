@@ -1,10 +1,15 @@
 """Offline, dependency-free presentation of CI-4 disclosure-approved records."""
+from datetime import datetime
 from html import escape
 import re
+from zoneinfo import ZoneInfo
 
 from publication_policy import public_resource_type
 from rule_guidance import AWS_REFERENCES, CHECKOV_INDEX, CHECKOV_RULE_NAMES, CHECKOV_SOURCE, RULE_CONDITIONS
 from source_provenance import SOURCE_REPOSITORY, source_link
+
+DISPLAY_TIME_ZONE = ZoneInfo("Asia/Ho_Chi_Minh")
+TIME_LABEL = "Thời gian (UTC+7)"
 
 REDACTED = "Đã ẩn theo chính sách công bố (redacted)"
 NOT_EXPORTED = "Không có trong bản xuất đã lọc"
@@ -25,6 +30,25 @@ FEATURE_STATES = {
 
 def display(value):
     return "N/A" if value is None else str(value)
+
+
+def display_time(value):
+    if not isinstance(value, str):
+        return "N/A"
+    try:
+        timestamp = datetime.fromisoformat(value)
+        if timestamp.tzinfo is not None:
+            return timestamp.astimezone(DISPLAY_TIME_ZONE).strftime("%d/%m/%Y %H:%M:%S")
+    except (ValueError, OverflowError):
+        pass
+    return "N/A"
+
+
+def execution_times(record):
+    return [
+        (f"{TIME_LABEL} · Bắt đầu", display_time(record.get("started_utc"))),
+        (f"{TIME_LABEL} · Kết thúc", display_time(record.get("finished_utc"))),
+    ]
 
 
 def h(value):
@@ -255,7 +279,8 @@ def executive_summary(record):
     duration = record.get("duration_seconds")
     metadata = (
         ("Trạng thái thực thi", scan_status),
-        ("Thời gian thực thi", f"{duration:g} giây" if duration is not None else None),
+        ("Thời lượng thực thi", f"{duration:g} giây" if duration is not None else None),
+        (f"{TIME_LABEL} · Bắt đầu", display_time(record.get("started_utc"))),
         ("Nhánh nguồn", source.get("source_branch")),
         ("Commit đã quét", commit[:12] if commit else None),
     )
@@ -346,10 +371,10 @@ def html_report(record, result, execution_digest, export_digest, *, public_proje
                                public_location=(public_locations or {}).get(item["finding_id"]))
                        for item in items) or empty
 
-    execution = facts((key, record.get(key)) for key in (
-        "execution_origin", "github_run_id", "github_run_number", "github_run_attempt", "started_utc", "finished_utc",
+    execution = facts(execution_times(record) + [(key, record.get(key)) for key in (
+        "execution_origin", "github_run_id", "github_run_number", "github_run_attempt",
         "trigger_event", "workflow_ref", "pr_number", "scanned_commit_sha", "artifact_name",
-    ))
+    )])
     execution += "<h3>Chẩn đoán</h3>" + facts([
         ("Wrapper / exit", f"{record['wrapper_status']}/{record['wrapper_exit_code']}"),
         ("Bước lỗi wrapper", record.get("failure_stage")),
@@ -410,6 +435,7 @@ def markdown(record, result):
              "- Bối cảnh: " + " / ".join(display(ctx.get(k)) for k in ("environment", "asset_criticality", "data_sensitivity")),
              f"- Run / attempt: {record['github_run_id']} / {record['github_run_attempt']}",
              f"- Artifact: `{record['artifact_name']}`"]
+    lines.extend(f"- {label}: {value}" for label, value in execution_times(record))
     if record.get("context_profile_id"):
         lines.append(f"- Hồ sơ ngữ cảnh: {record['context_profile_id']}")
     provenance = record.get("context_provenance")
