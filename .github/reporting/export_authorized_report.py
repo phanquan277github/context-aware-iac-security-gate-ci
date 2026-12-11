@@ -53,10 +53,13 @@ def verify_execution(execution, source):
     gate.bc.validate_provenance(provenance, context, profile, pr_number=execution["pr_number"],
                                 input_commit=commit, event=execution["trigger_event"])
     gate.require(provenance["assessment_type"] != "fixture", "Expected a workload under terraform/")
-    if provenance["context_source"] == "trusted_workload_config":
-        config = gate.git(source, "show", f"{provenance['control_revision']}:{gate.bc.CONFIG}")
+    if provenance["context_source"] in {"trusted_workload_config", gate.bc.EXPERIMENT}:
+        revision = provenance.get("configuration_revision", provenance["control_revision"])
+        entry = gate.git(source, "ls-tree", revision, "--", gate.bc.CONFIG)
+        gate.require(entry.startswith((b"100644 blob ", b"100755 blob ")), "Context is not a regular Git blob")
+        config = gate.git(source, "show", f"{revision}:{gate.bc.CONFIG}")
         gate.require(gate.sha(config) == provenance["configuration_sha256"] and gate.strict_json(config) == context,
-                     "Business context differs from the recorded control revision")
+                     "Business context differs from the recorded configuration revision")
     return commit, code, profile, gate.bc.values(context)
 
 

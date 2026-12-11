@@ -3,6 +3,9 @@ import re
 from urllib.parse import urlencode
 
 SIGNAL_PATH = ".github/workflows/security-gate-push.yml"
+CONTEXT_STEP = "Mark workload context change"
+# Known read-only signal used by branches before the context trigger was added.
+LEGACY_SIGNAL_SHA256 = "6686a96d0fa9f56327e674286f55a28cf7885ba15b577008269fd5d3a4e2b75d"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -19,6 +22,22 @@ def source_identity(run, repository_id):
             or commit == "0" * 40):
         raise ValueError("Untrusted Terraform push signal")
     return branch, commit
+
+
+def context_changed(fetch, run):
+    number, attempt = run["id"], run["run_attempt"]
+    if any(type(value) is not int or value <= 0 for value in (number, attempt)):
+        raise ValueError("Invalid push signal run or attempt")
+    jobs = fetch(f"actions/runs/{number}/attempts/{attempt}/jobs")
+    if len(jobs["jobs"]) != 1:
+        raise ValueError("Expected a single push signal job")
+    job = jobs["jobs"][0]
+    steps = [step for step in job["steps"] if step["name"] == CONTEXT_STEP]
+    if (job["name"] != "signal" or job["run_attempt"] != attempt or job["head_sha"] != run["head_sha"]
+            or job["conclusion"] != "success" or len(steps) != 1
+            or steps[0]["conclusion"] not in {"success", "skipped"}):
+        raise ValueError("Could not verify the context-change step of the exact push signal")
+    return steps[0]["conclusion"] == "success"
 
 
 def has_eligible_pr(fetch, repo, branch, commit):

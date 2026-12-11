@@ -84,7 +84,11 @@ def validate_context_origin(e, run):
                            pr_number=e.get("pr_number"), input_commit=e.get("input_commit_sha"), event=run["event"])
     revision = info["control_revision"]
     need(revision == run["head_sha"], "Context revision differs from trusted Gate run")
-    if info["assessment_type"] in {"automatic_pr", "automatic_push"}:
+    if info["context_source"] == bc.EXPERIMENT:
+        raw = bc.configuration_bytes(api, info["configuration_revision"])
+        need(digest(raw) == info["configuration_sha256"]
+             and bc.values(parse(raw)) == bc.values(e["business_context"]), "Experimental context differs from GitHub blob")
+    elif info["assessment_type"] in {"automatic_pr", "automatic_push"}:
         file = api(f"contents/{bc.CONFIG}?ref={revision}")
         need(file["type"] == "file" and file["encoding"] == "base64" and 0 < file["size"] <= 4096,
              "Unexpected trusted context file")
@@ -181,6 +185,8 @@ def resolve_input_digest(e, run, *, source_files=None):
              and source["workflow_id"] == api(f"actions/workflows/{push.SIGNAL_PATH.rsplit('/', 1)[1]}")["id"]
              and source["repository"]["id"] == run["repository"]["id"]
              and source["head_repository"]["full_name"] == REPO, "Push signal identity")
+        if info.get("context_source") == bc.EXPERIMENT:
+            need(push.context_changed(api, source), "Missing workload context change in the push signal")
         return pr_digest(sha, source_files)
     manual_pr = info.get("assessment_type") == "on_demand_pr"
     if run["event"] == "workflow_dispatch" and not manual_pr:

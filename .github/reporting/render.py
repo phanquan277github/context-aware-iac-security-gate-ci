@@ -317,6 +317,8 @@ def executive_summary(record):
             ("Hồ sơ", record.get("context_profile_id")),
         )
     )
+    context_notice = ('<p class="quiet">Bối cảnh thử nghiệm từ workload branch.</p>'
+                      if source.get("context_source") == "workload_branch_experiment" else "")
     notice = ""
     if counts.get("unsupported_findings") or counts.get("unscorable_findings"):
         notice = ('<p class="notice"><strong>Cần rà soát riêng.</strong> Finding unsupported nằm ngoài phạm vi ML. '
@@ -327,7 +329,7 @@ def executive_summary(record):
             f'<p class="summary-copy">{h(conclusion(record))}</p><dl class="metrics">{metrics}</dl>'
             '<div class="overview"><div><h3>Thực thi</h3>'
             f'<dl class="meta">{meta}</dl></div><div><h3>Bối cảnh nghiệp vụ</h3>'
-            f'<dl class="context-values">{context_values}</dl>{coverage}</div></div>{notice}</section>')
+            f'<dl class="context-values">{context_values}</dl>{context_notice}{coverage}</div></div>{notice}</section>')
 
 
 def ranking_table(scored):

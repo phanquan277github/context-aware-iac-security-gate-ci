@@ -15,8 +15,8 @@ const ContextComparison = (() => {
       return "Thiếu hash Terraform hoặc Gate export.";
     if (a.terraform_artifact_sha256 !== b.terraform_artifact_sha256)
       return "Hai lượt dùng Terraform artifact khác nhau.";
-    if (!a.scanned_commit_sha || a.scanned_commit_sha !== b.scanned_commit_sha)
-      return "Cần cùng commit đã quét.";
+    if (![a,b].every(row => /^[0-9a-f]{40}$/.test(row.scanned_commit_sha ?? "")))
+      return "Thiếu SHA commit đã quét hợp lệ.";
     if (identityFields.some(key => !a[key] || a[key] !== b[key])) return "Runtime hoặc model khác nhau hoặc thiếu định danh.";
     if (a.schema_version !== b.schema_version || a.schema_version !== "ci4-advisory-execution-v1")
       return "Schema execution không tương thích.";

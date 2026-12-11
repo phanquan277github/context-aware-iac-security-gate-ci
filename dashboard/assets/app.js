@@ -29,7 +29,8 @@ const labels = {automatic_push: "Push Assessment", automatic_pr: "PR tự độn
 const source = row => labels[row.context_provenance?.assessment_type] ||
   (row.trigger_event === "workflow_run" ? labels.automatic_pr : labels.fixture);
 const sourceDetails = row => source(row) + (row.pr_number ? " #" + row.pr_number : "") +
-  (row.context_provenance?.source_branch ? " · " + row.context_provenance.source_branch : "");
+  (row.context_provenance?.source_branch ? " · " + row.context_provenance.source_branch : "") +
+  (row.context_provenance?.context_source === "workload_branch_experiment" ? " · Context thử nghiệm" : "");
 const status = row => row.gate_status || "Diagnostic";
 const states = ["PASS", "REVIEW", "ERROR"];
 let rows = [];
