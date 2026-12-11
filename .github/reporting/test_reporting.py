@@ -52,7 +52,8 @@ class HistoryTests(unittest.TestCase):
                                      "logging_missing":"not_applicable"}, unsupported_reason=None)
         other = dict(row, finding_id="b"*64, resource="aws_subnet.private-test[1]")
         unsupported = dict(row, check_id="CKV_AWS_126", finding_id="c"*64, classification="unsupported_rule",
-                           priority_score=None, priority_rank_expected=None, context_features=None,
+                           resource_type="aws_instance", severity_numeric=None, priority_score=None,
+                           priority_rank_expected=None, priority_tie_group_size=None, context_features=None,
                            unsupported_reason="UNSUPPORTED_RULE")
         unscorable = dict(unsupported, finding_id="d"*64, classification="unscorable_feature_extraction",
                           unsupported_reason="UNSCORABLE_FEATURE_EXTRACTION")
@@ -70,7 +71,7 @@ class HistoryTests(unittest.TestCase):
             self.assertIn(finding_id, public)
         ranking = public.split('<tbody role="rowgroup">', 1)[1].split("</tbody>", 1)[0]
         self.assertEqual(ranking.count('<tr role="row">'), 2)
-        self.assertEqual(ranking.count("Subnet tự động cấp IPv4 công khai"), 2)
+        self.assertEqual(ranking.count(render.CHECKOV_RULE_NAMES["CKV_AWS_130"]), 2)
         self.assertEqual(ranking.count(">1.5</td>"), 2)
         self.assertEqual(ranking.count(">0.5</td>"), 2)
         for finding_id in ("a" * 64, "b" * 64):
@@ -80,15 +81,44 @@ class HistoryTests(unittest.TestCase):
         self.assertNotIn(f'href="#finding-{"d" * 64}"', ranking)
         self.assertEqual(public.count('<details class="panel">'), 4)
         self.assertEqual(public.count("tính bằng trung bình"), 1)
-        self.assertEqual(public.count("Ngữ cảnh kỹ thuật dùng khi chấm điểm"),2)
-        for phrase in (render.REDACTED, "map_public_ip_on_launch = false", "unknown — thiếu bằng chứng",
+        self.assertEqual(public.count('<details class="excluded-features"><summary>Không áp dụng (1)</summary>'), 2)
+        self.assertEqual(public.count("<h5>Điều kiện kiểm tra</h5>"), 4)
+        self.assertIn("SubnetPublicIP.py", public)
+        self.assertIn("EC2DetailedMonitoringEnabled.py", public)
+        self.assertEqual(public.count("<h4>Dữ liệu scanner</h4>"), 4)
+        self.assertEqual(public.count("<h4>Đánh giá ưu tiên</h4>"), 4)
+        self.assertEqual(public.count("<dt>Severity (D-022)</dt>"), 4)
+        self.assertEqual(public.count("<dt>Điểm ưu tiên ML</dt>"), 4)
+        self.assertEqual(public.count("<dt>Hạng kỳ vọng</dt>"), 4)
+        for key in ("Severity (D-022)", "Điểm ưu tiên ML", "Hạng kỳ vọng"):
+            self.assertEqual(public.count(f"<dt>{key}</dt><dd>N/A</dd>"), 2)
+        self.assertEqual(public.count("<dt>Số finding đồng hạng</dt>"), 2)
+        self.assertIn("<dt>Vị trí nguồn</dt>", public)
+        for phrase in (render.REDACTED, "Giá trị true cho kết quả FAIL", "unknown — thiếu bằng chứng",
                        "not_applicable — đặc trưng không áp dụng", "hạng kỳ vọng", "unsupported", "unscorable"):
             self.assertIn(phrase, public)
         self.assertNotIn("aws_subnet.private-test", public)
         self.assertNotIn("main.tf", public)
         self.assertNotIn("scanner title", public)
-        self.assertNotIn("/blob/",public)
-        self.assertIn("Subnet tự động cấp IPv4 công khai",render.markdown(record,result))
+        self.assertNotIn(render.SOURCE_REPOSITORY + "/blob/", public)
+        self.assertIn(render.CHECKOV_RULE_NAMES["CKV_AWS_130"], render.markdown(record, result))
+        for legacy in ("Gợi ý khắc phục", "Vấn đề kiểm tra", "Subnet tự động cấp IPv4 công khai"):
+            self.assertNotIn(legacy, public)
+            self.assertNotIn(legacy, render.markdown(record, result))
+
+    def test_rule_without_verified_condition_uses_official_references_only(self):
+        from render import CHECKOV_INDEX, RULE_CONDITIONS, finding_title, rule_reference
+        # CKV_AWS_260 has a Checkov name and an AWS reference, but the renderer does not infer its logic.
+        self.assertNotIn("CKV_AWS_260", RULE_CONDITIONS)
+        self.assertEqual(finding_title(dict(check_id="CKV_AWS_260", check_name="arbitrary title")),
+                         "Ensure no security groups allow ingress from 0.0.0.0:0 to port 80")
+        self.assertIsNone(finding_title(dict(check_id="CKV_AWS_99999", check_name="arbitrary title")))
+        for check_id in ("CKV_AWS_260", "CKV_AWS_99999"):
+            html = rule_reference(check_id)
+            self.assertIn(CHECKOV_INDEX, html)
+            self.assertNotIn("Điều kiện kiểm tra", html)
+            self.assertNotIn("khắc phục", html)
+        self.assertIn("security-group-rules.html", rule_reference("CKV_AWS_260"))
 
     def test_executive_summary_reports_coverage_and_distinguishes_missing_observations(self):
         counts = dict(failed_findings_total=13, supported_findings=5, unsupported_findings=8, unscorable_findings=0)

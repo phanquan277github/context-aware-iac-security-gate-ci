@@ -3,7 +3,7 @@ from html import escape
 import re
 
 from publication_policy import public_resource_type
-from rule_guidance import CHECKOV_INDEX, CHECKOV_RULE_NAMES, RULE_GUIDANCE
+from rule_guidance import AWS_REFERENCES, CHECKOV_INDEX, CHECKOV_RULE_NAMES, CHECKOV_SOURCE, RULE_CONDITIONS
 from source_provenance import SOURCE_REPOSITORY, source_link
 
 REDACTED = "Đã ẩn theo chính sách công bố (redacted)"
@@ -54,17 +54,42 @@ def source_href(record, item):
     return f"{SOURCE_REPOSITORY}/blob/{sha}/{path}#L{start}-L{end}"
 
 
-def finding_title(item, *, public_projection):
-    guidance = RULE_GUIDANCE.get(item["check_id"])
-    if guidance:
-        return guidance[0]
-    return CHECKOV_RULE_NAMES.get(item["check_id"]) or (None if public_projection else item["check_name"])
+def finding_title(item):
+    return CHECKOV_RULE_NAMES.get(item["check_id"])
+
+
+def rule_reference(check_id):
+    condition = RULE_CONDITIONS.get(check_id)
+    details = ""
+    links = [f'<a href="{CHECKOV_INDEX}">Danh mục Checkov</a>']
+    if condition:
+        path, text = condition
+        details = f"<h5>Điều kiện kiểm tra</h5><p>{h(text)}</p>"
+        links.insert(0, f'<a href="{h(CHECKOV_SOURCE + path)}">Mã rule Checkov 3.3.17</a>')
+    if aws := AWS_REFERENCES.get(check_id):
+        links.append(f'<a href="{h(aws)}">Tài liệu AWS</a>')
+    return details + '<p class="rule-references">' + " · ".join(links) + "</p>"
+
+
+def technical_context(features):
+    if not features:
+        return "<p>Không có dữ liệu đặc trưng trong bản xuất.</p>"
+    applicable, excluded = [], []
+    for key in TECHNICAL_KEYS:
+        if key not in features:
+            continue
+        value = features[key]
+        (excluded if value == "not_applicable" else applicable).append((key, FEATURE_STATES.get(value, value)))
+    summary = facts(applicable) if applicable else "<p>Không có đặc trưng áp dụng trong bản xuất.</p>"
+    if excluded:
+        summary += (f'<details class="excluded-features"><summary>Không áp dụng ({len(excluded)})</summary>'
+                    + facts(excluded) + "</details>")
+    return summary
 
 
 def finding(item, record, *, public_projection, authorized_links=None, public_location=None):
-    guidance = RULE_GUIDANCE.get(item["check_id"])
     rule = item["check_id"] or "Không có mã rule trong bản xuất"
-    title = finding_title(item, public_projection=public_projection)
+    title = finding_title(item)
     source = (public_location or {}) if public_projection else item
     location = source.get("source_path")
     if location and source.get("line_start") is not None and source.get("line_end") is not None:
@@ -76,46 +101,35 @@ def finding(item, record, *, public_projection, authorized_links=None, public_lo
     address = source.get("resource")
     if source.get("instance_key_redacted"):
         address += "[khóa for_each đã ẩn]"
-    metadata = [
-        ("Loại tài nguyên", resource_type), ("Địa chỉ tài nguyên", address),
-        ("Vị trí nguồn", location),
-    ]
-    details = [("Finding ID", item["finding_id"]), ("Phân loại", CLASSIFICATION[item["classification"]])]
-    upstream_title = CHECKOV_RULE_NAMES.get(item["check_id"])
-    if upstream_title and upstream_title != title:
-        details.append(("Tên rule Checkov", upstream_title))
+    metadata = [("Loại tài nguyên", resource_type), ("Địa chỉ tài nguyên", address), ("Vị trí nguồn", location)]
     missing = REDACTED if public_projection else NOT_EXPORTED
-    details.extend((label, missing if value is None else value) for label, value in metadata)
-    if item["classification"] == "scored":
-        details.extend([("Mức nghiêm trọng D-022", item["severity_numeric"]),
-                        ("Điểm ưu tiên ML", item["priority_score"]),
-                        ("Hạng kỳ vọng", item["priority_rank_expected"]),
-                        ("Số finding đồng hạng", item["priority_tie_group_size"])])
-        features = item["context_features"]
-        context = "<h4>Ngữ cảnh kỹ thuật dùng khi chấm điểm</h4>" + facts(
-            (key, FEATURE_STATES.get(features[key], features[key])) for key in TECHNICAL_KEYS if key in features)
-    else:
-        details.append(("Lý do", item["unsupported_reason"]))
-        context = "<p>Bản xuất không có điểm, hạng và vector context cho finding này.</p>"
-    remediation = ""
-    if guidance:
-        _, issue, steps, source = guidance
-        remediation = (f"<p><strong>Vấn đề kiểm tra</strong> {h(issue)}</p>"
-                       f"<p><strong>Gợi ý khắc phục</strong> {h(steps)}</p>"
-                       f'<p><a href="{h(source)}">Tài liệu AWS</a> · '
-                       f'<a href="{CHECKOV_INDEX}">Danh mục rule Checkov</a></p>')
-    elif item["check_id"]:
-        remediation = (f'<p>Chưa có hướng dẫn khắc phục đã xác minh cho rule này. '
-                       f'<a href="{CHECKOV_INDEX}">Tra cứu trong danh mục Checkov</a>.</p>')
+    observed = facts([("Finding ID", item["finding_id"])] +
+                     [(label, missing if value is None else value) for label, value in metadata])
+
     href = None
     if public_projection and public_location:
         href = source_link(record["scanned_commit_sha"], public_location)
     elif not public_projection:
         href = source_href(record, item) if authorized_links is None else authorized_links.get(item["finding_id"])
     link = f'<p><a href="{h(href)}">Mở vị trí tại commit đã quét</a></p>' if href else ""
+
+    priority = [
+        ("Trạng thái chấm điểm", CLASSIFICATION[item["classification"]]),
+        ("Severity (D-022)", item.get("severity_numeric")),
+        ("Điểm ưu tiên ML", item.get("priority_score")),
+        ("Hạng kỳ vọng", item.get("priority_rank_expected")),
+    ]
+    if item.get("priority_tie_group_size") is not None:
+        priority.append(("Số finding đồng hạng", item["priority_tie_group_size"]))
+    if reason := item.get("unsupported_reason"):
+        priority.append(("Lý do chưa có điểm", reason))
     heading = f"<h3>{h(rule)} · {h(title)}</h3>" if title else f"<h3>{h(rule)}</h3>"
-    return (f'<article id="finding-{h(item["finding_id"])}">' + heading + facts(details)
-            + link + remediation + context + "</article>")
+    return (f'<article id="finding-{h(item["finding_id"])}">{heading}'
+            '<div class="finding-group"><h4>Dữ liệu scanner</h4>'
+            + observed + link + rule_reference(item["check_id"]) + "</div>"
+            '<div class="finding-group"><h4>Đặc trưng ngữ cảnh kỹ thuật</h4>'
+            + technical_context(item.get("context_features")) + "</div>"
+            '<div class="finding-group"><h4>Đánh giá ưu tiên</h4>' + facts(priority) + "</div></article>")
 
 
 STYLE = """
@@ -129,7 +143,13 @@ header p{margin:0;color:#b9e8ce;font-size:.85rem;font-weight:650}
 h1{font-size:clamp(1.65rem,4.5vw,2.45rem);letter-spacing:-.045em;line-height:1.14;margin:.25rem 0}
 h2{font-size:1.23rem;line-height:1.3;margin:0}
 h3{font-size:1rem;margin:0 0 .55rem}
-h4{font-size:.92rem;margin:1rem 0 .4rem}
+h4{font-size:.92rem;margin:0 0 .4rem}
+h5{font-size:.84rem;margin:.75rem 0 .25rem}
+.finding-group{margin:.8rem 0}
+.rule-references{font-size:.86rem}
+.excluded-features{margin:.35rem 0}
+.excluded-features>summary{padding:.2rem 0;font-size:.84rem}
+.excluded-features[open]>summary{border:0;background:transparent}
 p{margin:.45rem 0}
 small,.quiet{color:var(--quiet);font-size:.84rem}
 a{color:var(--green);text-underline-offset:.16em}
@@ -206,7 +226,7 @@ padding:.7rem 0;border-bottom:1px solid #dbe3dc}
 .ranking .rank::before{content:"Hạng "}
 .ranking .finding-name{grid-area:title}
 .ranking .score{grid-area:score;display:flex;justify-content:space-between;gap:.5rem}
-.ranking .score::before{content:"Điểm ưu tiên";color:var(--quiet)}
+.ranking .score::before{content:"Điểm ưu tiên ML";color:var(--quiet)}
 }
 @media print{body{background:white}main{max-width:100%;padding:0}header{background:white;color:var(--ink);padding:0}
 header p{color:var(--quiet)}article{break-inside:avoid}}
@@ -285,12 +305,12 @@ def executive_summary(record):
             f'<dl class="context-values">{context_values}</dl>{coverage}</div></div>{notice}</section>')
 
 
-def ranking_table(scored, *, public_projection):
+def ranking_table(scored):
     if not scored:
         return ""
     entries = []
     for item in scored:
-        title = finding_title(item, public_projection=public_projection) or "Chưa có tên trong danh mục"
+        title = finding_title(item) or "Tên Checkov chưa xác minh"
         entries.append(
             f'<tr role="row"><td class="rank numeric">{h(item["priority_rank_expected"])}</td>'
             f'<td class="rule"><code>{h(item["check_id"])}</code></td>'
@@ -305,7 +325,7 @@ def ranking_table(scored, *, public_projection):
     return ('<section class="panel" aria-labelledby="ranking"><h2 id="ranking">Xếp hạng ưu tiên</h2>'
             '<table class="ranking" role="table" aria-labelledby="ranking"><thead><tr role="row">'
             '<th class="rank" scope="col">Hạng kỳ vọng</th><th class="rule" scope="col">Check ID</th>'
-            '<th scope="col">Tên finding</th><th class="score" scope="col">Điểm ưu tiên</th>'
+            '<th scope="col">Tên rule Checkov</th><th class="score" scope="col">Điểm ưu tiên ML</th>'
             f'</tr></thead><tbody role="rowgroup">{"".join(entries)}</tbody></table>{tie_note}</section>')
 
 
@@ -354,7 +374,7 @@ def html_report(record, result, execution_digest, export_digest, *, public_proje
 
     sections = (
         executive_summary(record),
-        ranking_table(scored, public_projection=public_projection),
+        ranking_table(scored),
         disclosure("Findings đã xếp hạng", render_findings(scored), len(scored) if result else None),
         disclosure("Findings chưa xếp hạng", render_findings(others), len(others) if result else None),
         disclosure("Chi tiết thực thi", execution),
@@ -399,9 +419,9 @@ def markdown(record, result):
     if record.get("fixture_expectation"):
         lines.append(f"- Fixture expectation: {record['fixture_expectation']}")
     if result and result["ranked_supported_findings"]:
-        lines.extend(["", "| Quy tắc | Hạng | Điểm ưu tiên |", "|---|---:|---:|"])
+        lines.extend(["", "| Rule Checkov | Hạng kỳ vọng | Điểm ưu tiên ML |", "|---|---:|---:|"])
         for item in result["ranked_supported_findings"][:5]:
-            title = finding_title(item, public_projection=True)
+            title = finding_title(item)
             label = f"{item['check_id']} · {title}" if title else item["check_id"] or "N/A"
-            lines.append(f"| {label} | {item['priority_rank_expected']} | {item['priority_score']} |")
+            lines.append(f"| {label} | {display(item['priority_rank_expected'])} | {display(item['priority_score'])} |")
     return "\n".join(lines) + "\n"

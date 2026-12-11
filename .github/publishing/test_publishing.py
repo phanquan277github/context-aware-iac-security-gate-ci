@@ -423,7 +423,7 @@ class PublishingTests(unittest.TestCase):
         html = html_report(e, projected, None, None, public_projection=True, public_locations=accepted)
         for phrase in ("aws_sqs_queue.ordinal[1]", "aws_sqs_queue.named[khóa for_each đã ẩn]",
                        "Ensure all data stored in the SQS queue is encrypted",
-                       "Chưa có hướng dẫn khắc phục đã xác minh"):
+                       "Điều kiện kiểm tra", "SQSQueueEncryption.py"):
             self.assertIn(phrase, html)
         self.assertIn(f"/blob/{commit}/terraform/{filename}#L1-L1", html)
         self.assertNotIn(filename, html_report(e, projected, None, None, public_projection=True))

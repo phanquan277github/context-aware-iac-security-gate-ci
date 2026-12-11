@@ -40,11 +40,11 @@ Workflow yêu cầu lưu artifact **30 ngày**, tùy giới hạn của reposito
 
 ### Cách đọc từng finding
 
-Báo cáo mới hiển thị tên rule, vấn đề và gợi ý xử lý từ danh mục hướng dẫn tĩnh theo Checkov ID khi có mục tương ứng. Các mục này dẫn tới tài liệu Checkov và AWS. Mỗi finding đã chấm có ngữ cảnh kỹ thuật ngay bên cạnh điểm và hạng. Các finding có cùng điểm chia sẻ hạng kỳ vọng và giữ Finding ID riêng.
+Báo cáo hiển thị tên chính thức từ Checkov 3.3.17. Điều kiện kiểm tra chỉ xuất hiện khi đã đối chiếu mã rule, kèm liên kết kiểm chứng. Các rule còn lại dẫn đến tài liệu chính thức. Dữ liệu scanner, ngữ cảnh kỹ thuật, severity D-022, điểm ML và hạng kỳ vọng được trình bày riêng. Các finding có cùng điểm chia sẻ hạng kỳ vọng và giữ Finding ID riêng.
 
 Bản Pages đánh dấu rõ các trường danh tính tài nguyên và vị trí bị ẩn. Các Public Report mới trên Pages và trong artifact CI-4 đánh dấu số dòng, file và địa chỉ tài nguyên bằng trạng thái **Đã ẩn theo chính sách công bố** tại các mục tương ứng. Báo cáo giữ loại tài nguyên khi khớp chính xác [danh mục công bố](.github/reporting/public-resource-types.json). Mọi bổ sung vào danh mục cần được duyệt trên `main` và qua regression tests. Danh mục dùng cho các record mới theo scope `public-repository-v2`. Báo cáo lịch sử giữ nguyên bytes theo run/attempt.
 
-**Công bố metadata theo repository.** [Chính sách cấp repository](.github/reporting/public-source-repository.json) áp dụng giống nhau cho push, PR và on-demand. Với source Terraform công khai đã xác minh, báo cáo hiển thị loại AWS, địa chỉ, đường dẫn tương đối, dòng và liên kết ghim SHA. Khóa chuỗi của `for_each` và metadata đáng ngờ được ẩn. Khi provenance hay bytes đọc ẩn danh không khớp, vị trí giữ redacted. Tên rule lấy từ [danh mục Checkov 3.3.17](.github/reporting/checkov-aws-rules.json). Rule thiếu hướng dẫn đã kiểm chứng dẫn người đọc đến danh mục chính thức. Giấy phép và ghi công Checkov nằm ở cuối README.
+**Công bố metadata theo repository.** [Chính sách cấp repository](.github/reporting/public-source-repository.json) áp dụng giống nhau cho push, PR và on-demand. Với source Terraform công khai đã xác minh, báo cáo hiển thị loại AWS, địa chỉ, đường dẫn tương đối, dòng và liên kết ghim SHA. Khóa chuỗi của `for_each` và metadata đáng ngờ được ẩn. Khi provenance hay bytes đọc ẩn danh không khớp, vị trí giữ redacted. Tên rule lấy từ [danh mục Checkov 3.3.17](.github/reporting/checkov-aws-rules.json). Rule thiếu điều kiện đã kiểm chứng dẫn người đọc đến danh mục chính thức. Giấy phép và ghi công Checkov nằm ở cuối README.
 
 ### Authorized Report trên máy cục bộ
 

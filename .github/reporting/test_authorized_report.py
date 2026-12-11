@@ -66,7 +66,7 @@ class AuthorizedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside Git worktrees"):
             report.export(*args, checkout / "authorized.html")
 
-    def test_resource_address_and_scanner_title_are_escaped(self):
+    def test_resource_address_is_escaped_and_unverified_title_is_omitted(self):
         row = dict(finding_id="a", resource="<script>malicious[1]</script>", source_path="network.tf",
                    check_name='<img src=x onerror="bad()">', check_id="CKV_AWS_99999", resource_type="aws_subnet",
                    classification="unsupported_rule", unsupported_reason="UNSUPPORTED_RULE", line_start=1, line_end=2)
@@ -75,7 +75,7 @@ class AuthorizedTests(unittest.TestCase):
         private = report.html_report(execution, result, None, None, authorized_links={})
         public = report.html_report(execution, result, None, None, public_projection=True, authorized_links={})
         self.assertIn("&lt;script&gt;malicious[1]&lt;/script&gt;", private)
-        self.assertIn("&lt;img src=x onerror=&quot;bad()&quot;&gt;", private)
+        self.assertNotIn("bad()", private)
         for html in (private, public):
             self.assertNotIn("<script>", html)
             self.assertNotIn("<img", html)
