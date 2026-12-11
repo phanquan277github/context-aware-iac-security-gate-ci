@@ -37,8 +37,9 @@
 !/.github/reporting/generate_report.py
 !/.github/reporting/render.py
 !/.github/reporting/rule_guidance.py
+!/.github/reporting/checkov-aws-rules.json
 !/.github/reporting/publication_policy.py
-!/.github/reporting/public-source-approvals.json
+!/.github/reporting/public-source-repository.json
 !/.github/reporting/public_source_policy.py
 !/.github/reporting/source_provenance.py
 !/.github/reporting/public-resource-types.json

@@ -3,7 +3,7 @@ from html import escape
 import re
 
 from publication_policy import public_resource_type
-from rule_guidance import CHECKOV_INDEX, RULE_GUIDANCE
+from rule_guidance import CHECKOV_INDEX, CHECKOV_RULE_NAMES, RULE_GUIDANCE
 from source_provenance import SOURCE_REPOSITORY, source_link
 
 REDACTED = "Đã ẩn theo chính sách công bố (redacted)"
@@ -58,7 +58,7 @@ def finding_title(item, *, public_projection):
     guidance = RULE_GUIDANCE.get(item["check_id"])
     if guidance:
         return guidance[0]
-    return None if public_projection else item["check_name"]
+    return CHECKOV_RULE_NAMES.get(item["check_id"]) or (None if public_projection else item["check_name"])
 
 
 def finding(item, record, *, public_projection, authorized_links=None, public_location=None):
@@ -69,12 +69,21 @@ def finding(item, record, *, public_projection, authorized_links=None, public_lo
     location = source.get("source_path")
     if location and source.get("line_start") is not None and source.get("line_end") is not None:
         location = f"{location} · dòng {source['line_start']}–{source['line_end']}"
-    resource_type = public_resource_type(item["resource_type"]) if public_projection else item["resource_type"]
+    resource_type = item["resource_type"]
+    if public_projection:
+        # New verified source metadata supersedes the legacy base projection.
+        resource_type = source.get("resource_type") or public_resource_type(resource_type)
+    address = source.get("resource")
+    if source.get("instance_key_redacted"):
+        address += "[khóa for_each đã ẩn]"
     metadata = [
-        ("Loại tài nguyên", resource_type), ("Địa chỉ tài nguyên", source.get("resource")),
+        ("Loại tài nguyên", resource_type), ("Địa chỉ tài nguyên", address),
         ("Vị trí nguồn", location),
     ]
     details = [("Finding ID", item["finding_id"]), ("Phân loại", CLASSIFICATION[item["classification"]])]
+    upstream_title = CHECKOV_RULE_NAMES.get(item["check_id"])
+    if upstream_title and upstream_title != title:
+        details.append(("Tên rule Checkov", upstream_title))
     missing = REDACTED if public_projection else NOT_EXPORTED
     details.extend((label, missing if value is None else value) for label, value in metadata)
     if item["classification"] == "scored":
@@ -96,7 +105,7 @@ def finding(item, record, *, public_projection, authorized_links=None, public_lo
                        f'<p><a href="{h(source)}">Tài liệu AWS</a> · '
                        f'<a href="{CHECKOV_INDEX}">Danh mục rule Checkov</a></p>')
     elif item["check_id"]:
-        remediation = (f'<p>Chưa có hướng dẫn theo rule trong danh mục báo cáo. '
+        remediation = (f'<p>Chưa có hướng dẫn khắc phục đã xác minh cho rule này. '
                        f'<a href="{CHECKOV_INDEX}">Tra cứu trong danh mục Checkov</a>.</p>')
     href = None
     if public_projection and public_location:
@@ -392,7 +401,7 @@ def markdown(record, result):
     if result and result["ranked_supported_findings"]:
         lines.extend(["", "| Quy tắc | Hạng | Điểm ưu tiên |", "|---|---:|---:|"])
         for item in result["ranked_supported_findings"][:5]:
-            guidance = RULE_GUIDANCE.get(item["check_id"])
-            label = f"{item['check_id']} · {guidance[0]}" if guidance else item["check_id"] or "N/A"
+            title = finding_title(item, public_projection=True)
+            label = f"{item['check_id']} · {title}" if title else item["check_id"] or "N/A"
             lines.append(f"| {label} | {item['priority_rank_expected']} | {item['priority_score']} |")
     return "\n".join(lines) + "\n"

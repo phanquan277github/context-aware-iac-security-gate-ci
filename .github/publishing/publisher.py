@@ -12,8 +12,8 @@ import urllib.request as http
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from records import (bc, FIXTURES, MAX_PUBLIC_FINDINGS, PUBLIC_SCOPE, REPO, SITE, SOURCE_EXPORT, digest, need, package,
                      parse, positive, public_projection, record, utc, validate_source_locations)
-from public_source_policy import VERSION as SOURCE_VERSION, is_approved, publicly_accessible
-from source_provenance import matches_public_resource
+from public_source_policy import VERSION as SOURCE_VERSION, publicly_accessible, trusted_repository
+from source_provenance import V2_LOCATION_FIELDS, matches_snapshot_location
 import push_assessment as push
 
 MARK = "<!-- context-aware-iac-security-gate -->"
@@ -218,11 +218,12 @@ def resolve_input_digest(e, run, *, source_files=None):
                  for x in source["pull_requests"]),"PR association")
     return pr_digest(sha, source_files)
 
-def verify_source_export(raw, execution, result, files):
+def verify_source_export(raw, execution, result, files, repository):
     """Validate the approved sidecar against freshly fetched GitHub Git blobs."""
     commit = execution.get("scanned_commit_sha")
     artifact = execution.get("terraform_artifact_sha256")
-    if not raw or not files or not is_approved(commit, artifact) or not publicly_accessible(commit):
+    repository_id = repository.get("id")
+    if not raw or not files or not trusted_repository(repository.get("full_name"), repository_id):
         return None
     try:
         proof = parse(raw)
@@ -230,9 +231,11 @@ def verify_source_export(raw, execution, result, files):
              and proof["schema_version"] == SOURCE_VERSION and proof["scanned_commit_sha"] == commit
              and proof["terraform_artifact_sha256"] == artifact, "Public source proof identity")
         locations = proof["locations"]
-        rows = validate_source_locations(execution, result, locations)
-        need(all(matches_public_resource(location, rows[key]["resource_type"], files)
-                 for key, location in locations.items()), "Public source proof does not match Terraform")
+        validate_source_locations(execution, result, locations)
+        need(all(set(location) == set(V2_LOCATION_FIELDS) and matches_snapshot_location(location, files)
+                 for location in locations.values()), "Public source proof does not match Terraform")
+        published = {location["source_path"]: files[location["source_path"]] for location in locations.values()}
+        need(publicly_accessible(commit, repository_id, published), "Public source bytes could not be verified")
         return locations
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
@@ -295,7 +298,7 @@ def ingest_verified(number, attempt):
     projected = public_projection(g)
     if projected and sum(len(projected[key]) for key in ("ranked_supported_findings", "unsupported_findings")) > MAX_PUBLIC_FINDINGS:
         raise PublicationSkipped(f"Report exceeds the {MAX_PUBLIC_FINDINGS}-finding public report limit.")
-    locations = verify_source_export(data.get(SOURCE_EXPORT), e, projected, source_files)
+    locations = verify_source_export(data.get(SOURCE_EXPORT), e, projected, source_files, run["repository"])
     result = record(e, projected, PUBLIC_SCOPE, digest(data["execution.json"]), export, source_locations=locations)
     outputs(ready="yes", payload=packed(result), pr=(e.get("pr_number") or "") if official_pr(e) else "")
 

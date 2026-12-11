@@ -17,7 +17,8 @@ sys.path[:0] = [str(HERE.parent / "reporting"), str(HERE.parent)]
 import business_context as bc
 from publication_policy import PRIVATE_FIELDS, public_resource_type
 from render import html_report
-from source_provenance import COMMIT, LOCATION_FIELDS, location_finding_id, public_address, valid_span
+from source_provenance import (COMMIT, LOCATION_FIELDS, V2_LOCATION_FIELDS, location_finding_id, public_address,
+                               safe_public_location, valid_span)
 
 REPO = "phanquan277github/context-aware-iac-security-gate-ci"
 SITE = "https://phanquan277github.github.io/context-aware-iac-security-gate-ci/"
@@ -242,10 +243,18 @@ def validate_source_locations(e, g, locations):
     rows = {row["finding_id"]: row for group in ("ranked_supported_findings", "unsupported_findings") for row in g[group]}
     need(set(locations) <= rows.keys(), "Public source location for an unknown finding")
     for finding_id, item in locations.items():
-        need(isinstance(item, dict) and set(item) == set(LOCATION_FIELDS) and valid_span(item) and
-             public_address(item, public_resource_type(rows[finding_id]["resource_type"])) and
-             location_finding_id(rows[finding_id]["check_id"], item) == finding_id,
-             "Invalid public finding location")
+        row = rows[finding_id]
+        need(isinstance(item, dict), "Invalid public finding location")
+        if set(item) == set(V2_LOCATION_FIELDS):
+            need(safe_public_location(item) and row["resource_type"] in (None, item["resource_type"]),
+                 "Invalid public finding location")
+            # A hidden for_each key is only attested by the trusted Gate sidecar.
+            if item["instance_key_redacted"]:
+                continue
+        else:
+            need(set(item) == set(LOCATION_FIELDS) and valid_span(item) and
+                 public_address(item, public_resource_type(row["resource_type"])), "Invalid legacy public finding location")
+        need(location_finding_id(row["check_id"], item) == finding_id, "Public location differs from finding identity")
     return rows
 
 

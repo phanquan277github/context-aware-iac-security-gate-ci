@@ -13,9 +13,9 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import ci_gate as gate
-from publication_policy import PRIVATE_FIELDS, public_resource_type
-from public_source_policy import VERSION as SOURCE_VERSION, is_approved, publicly_accessible
-from source_provenance import LOCATION_FIELDS, REPOSITORY, location_finding_id, matches_public_resource
+from publication_policy import PRIVATE_FIELDS
+from public_source_policy import VERSION as SOURCE_VERSION, publicly_accessible, trusted_repository
+from source_provenance import disclose_location
 from render import html_report, markdown
 
 STAGES = ("terraform_init", "terraform_validate", "checkov_scan", "feature_extraction", "model_scoring")
@@ -48,7 +48,7 @@ def public_result(doc, raw_digest, provenance=None):
         return {
             "finding_id": row["finding_id"], "check_id": check_id,
             **dict.fromkeys(PRIVATE_FIELDS),
-            "resource_type": public_resource_type(row.get("resource_type")),
+            "resource_type": None,
             "classification": "scored" if scored else row["unsupported_reason"].lower(),
             "severity_numeric": row["severity_numeric"] if scored else None,
             "context_features": row["context_features"] if scored else None,
@@ -124,14 +124,15 @@ def prepare(args, env):
     return record, doc
 
 
-def approved_locations(record, document, env):
-    """Build the optional source sidecar from the verified Gate and pinned checkout."""
+def verified_public_locations(record, document, env):
+    """Disclose proven locations for verified scans in the configured public repository."""
     commit = record.get("scanned_commit_sha")
     artifact = record.get("terraform_artifact_sha256")
-    if (env.get("GITHUB_ACTIONS") != "true" or env.get("GITHUB_REPOSITORY") != REPOSITORY
+    repository_id = env.get("GITHUB_REPOSITORY_ID", "")
+    if (env.get("GITHUB_ACTIONS") != "true" or not re.fullmatch(r"[0-9]{1,20}", repository_id)
+            or not trusted_repository(env.get("GITHUB_REPOSITORY"), int(repository_id))
             or not document or record.get("scan_complete") is not True
-            or commit != record.get("input_commit_sha")
-            or not is_approved(commit, artifact) or not publicly_accessible(commit)):
+            or record.get("gate_status") not in {"PASS", "REVIEW"} or commit != record.get("input_commit_sha")):
         return None
     try:
         from scripts.prototype_v1.normalization_identity import artifact_id
@@ -145,10 +146,13 @@ def approved_locations(record, document, env):
             files = {name: gate.regular(staged / name) for name in names}
         rows = document["ranked_supported_findings"] + document["unsupported_findings"]
         locations = {
-            row["finding_id"]: {key: row[key] for key in LOCATION_FIELDS}
-            for row in rows if matches_public_resource(row, public_resource_type(row["resource_type"]), files)
-            and location_finding_id(row["check_id"], row) == row["finding_id"]
+            row["finding_id"]: location for row in rows
+            if re.fullmatch(r"CKV2?_AWS_[0-9]{1,6}", row["check_id"])
+            and (location := disclose_location(row, files)) is not None
         }
+        published = {location["source_path"]: files[location["source_path"]] for location in locations.values()}
+        if not publicly_accessible(commit, int(repository_id), published):
+            return None
     except (OSError, ValueError, TypeError, KeyError, ImportError, subprocess.SubprocessError):
         return None
     if locations:
@@ -190,7 +194,7 @@ def generate(args, env):
     try:
         result = public_result(doc, record["gate_json_sha256"],
                                record.get("context_provenance")) if doc is not None else None
-        files = file_set(record, result, source=approved_locations(record, doc, env))
+        files = file_set(record, result, source=verified_public_locations(record, doc, env))
     except (ValueError, OSError, KeyError, TypeError, OverflowError, RuntimeError, ImportError):
         record.update(wrapper_status="ERROR", wrapper_exit_code=20, failure_stage="REPORT_GENERATION")
         files = file_set(record, None, diagnostic=True)

@@ -4,7 +4,12 @@ Control meanings are checked against Checkov's Terraform Policy Index.
 The AWS links explain the relevant configuration and trade-offs.
 """
 
+import json
+from pathlib import Path
+
 CHECKOV_INDEX = "https://www.checkov.io/5.Policy%20Index/terraform.html"
+CHECKOV_METADATA = json.loads(Path(__file__).with_name("checkov-aws-rules.json").read_bytes())
+CHECKOV_RULE_NAMES = CHECKOV_METADATA["rules"]
 AWS_VPC = "https://docs.aws.amazon.com/vpc/latest/userguide/"
 AWS_S3 = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/"
 AWS_EC2 = "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/"

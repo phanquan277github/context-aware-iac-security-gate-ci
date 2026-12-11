@@ -1,9 +1,0 @@
-{
-  "schema_version": "public-source-locations-v1",
-  "approved_snapshots": [
-    {
-      "scanned_commit_sha": "29cc1757fdc46c8bdf3a5cde951665b3a5e0b3d7",
-      "terraform_artifact_sha256": "2eb07699e1fa51301fa8703658191a8e469a80bbd77c4413f3a17c22e01e9f9c"
-    }
-  ]
-}

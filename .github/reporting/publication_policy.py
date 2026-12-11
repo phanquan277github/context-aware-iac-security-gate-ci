@@ -1,4 +1,4 @@
-"""Exact public metadata allowlist from the trusted control checkout."""
+"""Historical base projection. New resource metadata uses verified source locations."""
 import json
 from pathlib import Path
 import re
