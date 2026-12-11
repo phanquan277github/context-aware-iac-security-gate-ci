@@ -263,7 +263,10 @@ class HistoryTests(unittest.TestCase):
         upload = next(step for step in job if step.get("id") == "upload")
         self.assertEqual(upload["with"]["retention-days"], 30)
         self.assertFalse(upload["with"]["overwrite"])
-        self.assertNotIn("RAW_DIR", upload["with"]["path"])
+        self.assertEqual({Path(line).name for line in upload["with"]["path"].splitlines()}, {
+            "report.html", "report.md", "execution.json", "execution.json.sha256", "gate-result.json",
+            "gate-result.json.sha256", "public-source-locations.json", "checksums.sha256",
+        })
 
 
 @unittest.skipUnless(os.getenv("CI4_ACCEPTANCE_ROOT"), "requires verified local Gate fixture outputs and venv")

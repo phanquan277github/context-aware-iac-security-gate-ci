@@ -305,6 +305,7 @@ jobs:
             ${{ steps.report.outputs.path }}/execution.json.sha256
             ${{ steps.report.outputs.path }}/gate-result.json
             ${{ steps.report.outputs.path }}/gate-result.json.sha256
+            ${{ steps.report.outputs.path }}/public-source-locations.json
             ${{ steps.report.outputs.path }}/checksums.sha256
           if-no-files-found: error
           retention-days: 30
