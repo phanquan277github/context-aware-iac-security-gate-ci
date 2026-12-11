@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import urllib.request
+from urllib.error import HTTPError, URLError
 from concurrent.futures import ThreadPoolExecutor
 
 from source_provenance import COMMIT, FILENAME, REPOSITORY
@@ -22,8 +23,13 @@ def trusted_repository(name, repository_id, catalog=None):
         return False
 
 
+def public_repository(metadata):
+    return (isinstance(metadata, dict) and trusted_repository(metadata.get("full_name"), metadata.get("id"))
+            and metadata.get("private") is False and metadata.get("visibility", "public") == "public")
+
+
 def publicly_accessible(commit, repository_id, sources, opener=None):
-    """Verify the repository and exact source bytes without any CI credential."""
+    """Verify the exact source bytes without any CI credential."""
     if (not isinstance(commit, str) or not COMMIT.fullmatch(commit) or not sources
             or not trusted_repository(REPOSITORY, repository_id)):
         return False
@@ -32,8 +38,16 @@ def publicly_accessible(commit, repository_id, sources, opener=None):
 
     def get(url, limit):
         req = urllib.request.Request(url, headers={"User-Agent": "security-gate-public-source"})
-        with opener(req, timeout=10) as response:
-            return response.read(limit + 1)
+        for attempt in range(2):
+            try:
+                with opener(req, timeout=10) as response:
+                    return response.read(limit + 1)
+            except HTTPError as error:
+                if attempt or error.code not in (429, 500, 502, 503, 504):
+                    raise
+            except (TimeoutError, URLError):
+                if attempt:
+                    raise
 
     def check_file(item):
         name, expected = item
@@ -42,10 +56,6 @@ def publicly_accessible(commit, repository_id, sources, opener=None):
                         len(expected)) == expected)
 
     try:
-        repository = json.loads(get(f"https://api.github.com/repos/{REPOSITORY}", 1_000_000))
-        if (repository.get("full_name") != REPOSITORY or repository.get("id") != repository_id
-                or repository.get("private") is not False or repository.get("visibility") != "public"):
-            return False
         with ThreadPoolExecutor(max_workers=8) as pool:
             return all(pool.map(check_file, sources.items()))
     except (OSError, ValueError, TypeError, AttributeError):

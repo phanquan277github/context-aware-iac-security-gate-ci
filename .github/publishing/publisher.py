@@ -12,7 +12,7 @@ import urllib.request as http
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from records import (bc, FIXTURES, MAX_PUBLIC_FINDINGS, PUBLIC_SCOPE, REPO, SITE, SOURCE_EXPORT, digest, need, package,
                      parse, positive, public_projection, record, utc, validate_source_locations)
-from public_source_policy import VERSION as SOURCE_VERSION, publicly_accessible, trusted_repository
+from public_source_policy import VERSION as SOURCE_VERSION, public_repository, publicly_accessible, trusted_repository
 from source_provenance import V2_LOCATION_FIELDS, matches_snapshot_location
 import push_assessment as push
 
@@ -41,7 +41,7 @@ def skip_notice(reason):
 
 
 def api(path, *, method="GET", payload=None, binary=False):
-    req=http.Request("https://api.github.com/repos/"+REPO+"/"+path,method=method,
+    req=http.Request("https://api.github.com/repos/"+REPO+("/"+path if path else ""),method=method,
                      data=json.dumps(payload).encode() if payload is not None else None,
                      headers={"User-Agent":"CI-4E","Accept":"application/vnd.github+json","Content-Type":"application/json"})
     req.add_unredirected_header("Authorization","Bearer "+os.environ["GH_TOKEN"])
@@ -235,9 +235,14 @@ def verify_source_export(raw, execution, result, files, repository):
         need(all(set(location) == set(V2_LOCATION_FIELDS) and matches_snapshot_location(location, files)
                  for location in locations.values()), "Public source proof does not match Terraform")
         published = {location["source_path"]: files[location["source_path"]] for location in locations.values()}
-        need(publicly_accessible(commit, repository_id, published), "Public source bytes could not be verified")
+        metadata = api("")
+        if (not public_repository(metadata) or metadata.get("visibility") != "public"
+                or metadata["id"] != repository_id or not publicly_accessible(commit, repository_id, published)):
+            print("Source locations redacted: repository visibility or anonymous Git blob could not be verified.")
+            return None
         return locations
-    except (ValueError, TypeError, KeyError, AttributeError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        print("Source locations redacted: source proof or repository metadata could not be verified.")
         return None
 
 

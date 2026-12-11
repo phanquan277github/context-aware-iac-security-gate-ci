@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import ci_gate as gate
 from publication_policy import PRIVATE_FIELDS
-from public_source_policy import VERSION as SOURCE_VERSION, publicly_accessible, trusted_repository
+from public_source_policy import VERSION as SOURCE_VERSION, public_repository, publicly_accessible, trusted_repository
 from source_provenance import disclose_location
 from render import html_report, markdown
 
@@ -135,6 +135,9 @@ def verified_public_locations(record, document, env):
             or record.get("gate_status") not in {"PASS", "REVIEW"} or commit != record.get("input_commit_sha")):
         return None
     try:
+        event_repo = gate.event_payload(env)["repository"]
+        if not public_repository(event_repo) or event_repo["id"] != int(repository_id):
+            return None
         from scripts.prototype_v1.normalization_identity import artifact_id
         checkout = Path(env["GITHUB_WORKSPACE"]) / "terraform-source"
         with tempfile.TemporaryDirectory() as temporary:

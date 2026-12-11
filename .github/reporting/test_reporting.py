@@ -151,7 +151,9 @@ class HistoryTests(unittest.TestCase):
                 return artifact, [file]
 
             module = SimpleNamespace(artifact_id=artifact_id)
+            repository = dict(full_name=REPOSITORY, id=1468338339, private=False)
             with patch.dict(sys.modules, {"scripts.prototype_v1.normalization_identity": module}), \
+                    patch.object(report.gate, "event_payload", return_value=dict(repository=repository)), \
                     patch.object(report, "publicly_accessible", return_value=True):
                 self.assertIsNone(report.verified_public_locations(e, data, dict(env, GITHUB_REPOSITORY_ID="1")))
                 for lane in ("automatic_push", "automatic_pr", "on_demand_pr"):

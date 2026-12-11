@@ -397,7 +397,8 @@ class PublishingTests(unittest.TestCase):
         projected = public_projection(original)
         files = {filename: tf}
         trusted = dict(full_name=REPO, id=1468338339)
-        with patch.object(pub, "publicly_accessible", return_value=True) as get:
+        metadata = dict(trusted, private=False, visibility="public")
+        with patch.object(pub, "api", return_value=metadata), patch.object(pub, "publicly_accessible", return_value=True) as get:
             accepted = pub.verify_source_export(site.canonical(proof), e, projected, files, trusted)
             self.assertEqual(accepted, locations)
             self.assertNotIn("private-tenant", str(accepted))
@@ -411,7 +412,9 @@ class PublishingTests(unittest.TestCase):
                 next(iter(forged["locations"].values())).update(changes)
                 self.assertIsNone(pub.verify_source_export(site.canonical(forged), e, projected, files, trusted))
             self.assertIsNone(pub.verify_source_export(site.canonical(proof), e, projected, {filename: b"# other"}, trusted))
-        with patch.object(pub, "publicly_accessible", return_value=False):
+        with patch.object(pub, "api", return_value=metadata), patch.object(pub, "publicly_accessible", return_value=False):
+            self.assertIsNone(pub.verify_source_export(site.canonical(proof), e, projected, files, trusted))
+        with patch.object(pub, "api", return_value=dict(metadata, private=True, visibility="private")):
             self.assertIsNone(pub.verify_source_export(site.canonical(proof), e, projected, files, trusted))
 
         params = e, projected, PUBLIC_SCOPE, self.r["execution_digest"], self.r["export_digest"]
@@ -430,23 +433,23 @@ class PublishingTests(unittest.TestCase):
         self.assertEqual(stored[key], old)
 
     def test_repository_policy_verifies_anonymous_bytes(self):
-        from public_source_policy import publicly_accessible
+        from public_source_policy import public_repository, publicly_accessible
         commit, rid = "d" * 40, 1468338339
         repo = dict(full_name=REPO, visibility="public", private=False, id=rid)
         source = {"new.file.tf": b"# exact source"}
 
         def open_public(request, timeout):
             self.assertIsNone(request.get_header("Authorization"))
-            if "raw.githubusercontent.com" in request.full_url:
-                return io.BytesIO(source["new.file.tf"] if commit in request.full_url else b"different")
-            return io.BytesIO(site.canonical(repo))
+            self.assertIn("raw.githubusercontent.com", request.full_url)
+            return io.BytesIO(source["new.file.tf"] if commit in request.full_url else b"different")
 
         self.assertTrue(publicly_accessible(commit, rid, source, open_public))
         self.assertFalse(publicly_accessible("0"*40, rid, source, open_public))
         self.assertFalse(publicly_accessible(commit, 0, source, open_public))
         self.assertFalse(publicly_accessible(commit, rid, {"new.file.tf": b"tampered"}, open_public))
+        self.assertTrue(public_repository(repo))
         repo.update(visibility="private", private=True)
-        self.assertFalse(publicly_accessible(commit, rid, source, open_public))
+        self.assertFalse(public_repository(repo))
 
     def test_fail_closed_before_feedback(self):
         original=copy.deepcopy(self.e)
