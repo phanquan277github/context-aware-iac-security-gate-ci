@@ -4,6 +4,7 @@ import re
 
 from publication_policy import public_resource_type
 from rule_guidance import CHECKOV_INDEX, RULE_GUIDANCE
+from source_provenance import SOURCE_REPOSITORY, source_link
 
 REDACTED = "Đã ẩn theo chính sách công bố (redacted)"
 NOT_EXPORTED = "Không có trong bản xuất đã lọc"
@@ -20,7 +21,6 @@ FEATURE_STATES = {
     "unknown": "unknown — thiếu bằng chứng tĩnh để kết luận",
     "not_applicable": "not_applicable — đặc trưng không áp dụng cho rule này",
 }
-SOURCE_REPOSITORY = "https://github.com/phanquan277github/context-aware-iac-security-gate-ci"
 
 
 def display(value):
@@ -61,22 +61,22 @@ def finding_title(item, *, public_projection):
     return None if public_projection else item["check_name"]
 
 
-def finding(item, record, *, public_projection, authorized_links=None):
+def finding(item, record, *, public_projection, authorized_links=None, public_location=None):
     guidance = RULE_GUIDANCE.get(item["check_id"])
     rule = item["check_id"] or "Không có mã rule trong bản xuất"
     title = finding_title(item, public_projection=public_projection)
-    location = item["source_path"]
-    if location and item["line_start"] is not None and item["line_end"] is not None:
-        location = f"{location} · dòng {item['line_start']}–{item['line_end']}"
+    source = (public_location or {}) if public_projection else item
+    location = source.get("source_path")
+    if location and source.get("line_start") is not None and source.get("line_end") is not None:
+        location = f"{location} · dòng {source['line_start']}–{source['line_end']}"
+    resource_type = public_resource_type(item["resource_type"]) if public_projection else item["resource_type"]
     metadata = [
-        ("Loại tài nguyên", item["resource_type"]), ("Địa chỉ tài nguyên", item["resource"]),
+        ("Loại tài nguyên", resource_type), ("Địa chỉ tài nguyên", source.get("resource")),
         ("Vị trí nguồn", location),
     ]
     details = [("Finding ID", item["finding_id"]), ("Phân loại", CLASSIFICATION[item["classification"]])]
-    for label, value in metadata:
-        if public_projection:
-            value = (public_resource_type(value) if label == "Loại tài nguyên" else None) or REDACTED
-        details.append((label, value if value is not None else NOT_EXPORTED))
+    missing = REDACTED if public_projection else NOT_EXPORTED
+    details.extend((label, missing if value is None else value) for label, value in metadata)
     if item["classification"] == "scored":
         details.extend([("Mức nghiêm trọng D-022", item["severity_numeric"]),
                         ("Điểm ưu tiên ML", item["priority_score"]),
@@ -99,7 +99,9 @@ def finding(item, record, *, public_projection, authorized_links=None):
         remediation = (f'<p>Chưa có hướng dẫn theo rule trong danh mục báo cáo. '
                        f'<a href="{CHECKOV_INDEX}">Tra cứu trong danh mục Checkov</a>.</p>')
     href = None
-    if not public_projection:
+    if public_projection and public_location:
+        href = source_link(record["scanned_commit_sha"], public_location)
+    elif not public_projection:
         href = source_href(record, item) if authorized_links is None else authorized_links.get(item["finding_id"])
     link = f'<p><a href="{h(href)}">Mở vị trí tại commit đã quét</a></p>' if href else ""
     heading = f"<h3>{h(rule)} · {h(title)}</h3>" if title else f"<h3>{h(rule)}</h3>"
@@ -304,14 +306,16 @@ def disclosure(title, content, count=None):
             f'<h2>{h(title)}{size}</h2></summary><div class="detail-body">{content}</div></details>')
 
 
-def html_report(record, result, execution_digest, export_digest, *, public_projection=False, authorized_links=None):
+def html_report(record, result, execution_digest, export_digest, *, public_projection=False,
+                authorized_links=None, public_locations=None):
     empty = "<p>Không có finding trong nhóm này.</p>" if result else "<p>Không có chi tiết đã xác minh.</p>"
     scored = result["ranked_supported_findings"] if result else []
     others = result["unsupported_findings"] if result else []
 
     def render_findings(items):
-        return "".join(finding(item, record, public_projection=public_projection,
-                               authorized_links=authorized_links) for item in items) or empty
+        return "".join(finding(item, record, public_projection=public_projection, authorized_links=authorized_links,
+                               public_location=(public_locations or {}).get(item["finding_id"]))
+                       for item in items) or empty
 
     execution = facts((key, record.get(key)) for key in (
         "execution_origin", "github_run_id", "github_run_number", "github_run_attempt", "started_utc", "finished_utc",

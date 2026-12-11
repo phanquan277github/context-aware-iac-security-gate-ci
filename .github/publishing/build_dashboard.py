@@ -26,7 +26,8 @@ def insert(records,r):
     e=r["execution"]
     for key in ["execution_digest","export_digest"]:
         need((key=="export_digest" and r[key] is None) or re.fullmatch("[0-9a-f]{64}",r[key]),"Invalid stored digest")
-    verified=record(e,r["result"],r["scope"],r["execution_digest"],r["export_digest"])
+    verified=record(e,r["result"],r["scope"],r["execution_digest"],r["export_digest"],
+                    source_locations=r.get("source_locations"))
     need(canonical(r)==canonical(verified) and r["repository"]==REPO and
          r["export_digest"]==e["gate_result_sha256"],"Unexpected stored content")
     path=f"reports/{e['github_run_id']}/attempt-{e['github_run_attempt']}/record.json"
@@ -42,6 +43,12 @@ def insert(records,r):
 
             if canonical(historical_projection(previous_execution, previous)) == canonical(historical_projection(e, r)):
                 return path  # Same artifact replayed under the new policy. Keep historical bytes.
+        if previous["scope"] == r["scope"] == PUBLIC_SCOPE:
+            def without_locations(entry):
+                return {k: v for k, v in entry.items() if k != "source_locations"}
+
+            if canonical(without_locations(previous)) == canonical(without_locations(r)):
+                return path
         raise ValueError("Conflict for existing run/attempt")
     records[path]=r
     return path
@@ -73,7 +80,8 @@ def build(records, site, historical_html=None, previous_index=None, historical_a
         html = historical_html.get(key)
         if html is None:
             html = html_report(e, r["result"], r["execution_digest"], r["export_digest"],
-                               public_projection=r["scope"] in PUBLIC_SCOPES).encode()
+                               public_projection=r["scope"] in PUBLIC_SCOPES,
+                               public_locations=r.get("source_locations")).encode()
         dst.with_name("report.html").write_bytes(html)
         history.append({**e, "report_url": key.replace("record.json", "report.html"),
                         "actions_url": f"https://github.com/{REPO}/actions/runs/{e['github_run_id']}/attempts/{e['github_run_attempt']}"})

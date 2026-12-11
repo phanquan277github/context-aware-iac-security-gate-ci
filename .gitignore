@@ -38,6 +38,9 @@
 !/.github/reporting/render.py
 !/.github/reporting/rule_guidance.py
 !/.github/reporting/publication_policy.py
+!/.github/reporting/public-source-approvals.json
+!/.github/reporting/public_source_policy.py
+!/.github/reporting/source_provenance.py
 !/.github/reporting/public-resource-types.json
 !/.github/reporting/export_authorized_report.py
 !/.github/reporting/test_authorized_report.py

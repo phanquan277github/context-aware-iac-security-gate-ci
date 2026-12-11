@@ -5,14 +5,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "publishing")]
 import ci_gate as gate
 from generate_report import EXEC_SCHEMA, public_result
 from records import ARCHIVE, MODEL_ID, RUNTIME
-from render import SOURCE_REPOSITORY, html_report
+from render import html_report
+from source_provenance import source_links
 
 
 def local_path(path):
@@ -29,17 +29,6 @@ def checksummed(path):
     gate.require(gate.regular(sidecar, 128) == f"{checksum}  {path.name}\n".encode(),
                  f"Incorrect checksum for {path.name}")
     return checksum, gate.strict_json(data)
-
-
-def source_links(document, commit, line_counts):
-    links = {}
-    for row in document["ranked_supported_findings"] + document["unsupported_findings"]:
-        name, start, end = row["source_path"], row["line_start"], row["line_end"]
-        gate.require(row["finding_id"] not in links, "Duplicate finding identity")
-        gate.require(type(start) is int and type(end) is int and name in line_counts
-                     and 1 <= start <= end <= line_counts[name], "Finding span does not match the scanned Git blob")
-        links[row["finding_id"]] = f"{SOURCE_REPOSITORY}/blob/{commit}/terraform/{quote(name, safe='')}#L{start}-L{end}"
-    return links
 
 
 def verify_execution(execution, source):

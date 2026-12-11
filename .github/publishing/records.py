@@ -17,6 +17,7 @@ sys.path[:0] = [str(HERE.parent / "reporting"), str(HERE.parent)]
 import business_context as bc
 from publication_policy import PRIVATE_FIELDS, public_resource_type
 from render import html_report
+from source_provenance import COMMIT, LOCATION_FIELDS, location_finding_id, public_address, valid_span
 
 REPO = "phanquan277github/context-aware-iac-security-gate-ci"
 SITE = "https://phanquan277github.github.io/context-aware-iac-security-gate-ci/"
@@ -41,6 +42,7 @@ FAILURES = {None,"GATE","GATE_EXECUTION","GATE_OUTPUT_VERIFICATION","WORKFLOW_PR
             "TOOLCHAIN_PROVISION","TERRAFORM_INPUT","BUSINESS_CONTEXT"}
 BASE = {"report.html","report.md","execution.json","execution.json.sha256","checksums.sha256"}
 FULL = BASE | {"gate-result.json","gate-result.json.sha256"}
+SOURCE_EXPORT = "public-source-locations.json"
 
 
 def need(value, message):
@@ -80,7 +82,7 @@ def package(blob, expected):
     with ZipFile(BytesIO(blob)) as z:
         members=z.infolist()
         names={x.filename for x in members}
-        need(names in (BASE,FULL) and len(names)==len(members),"ZIP inventory")
+        need(names in (BASE, FULL, FULL | {SOURCE_EXPORT}) and len(names)==len(members), "ZIP inventory")
         need(sum(x.file_size for x in members)<=4_000_000 and all(
             stat.S_IFMT(x.external_attr >> 16) in (0,stat.S_IFREG) and not x.flag_bits & 1
             for x in members),"Unsafe ZIP entry")
@@ -232,7 +234,22 @@ failure_stage gate_json_sha256 gate_result_sha256 counts scan_complete runtime_a
 fixture_expectation context_profile_id terraform_artifact_sha256""".split()
 
 
-def record(e,g,scope,source_sha,export_sha):
+def validate_source_locations(e, g, locations):
+    need(g is not None and e.get("scan_complete") is True and
+         isinstance(e.get("scanned_commit_sha"), str) and COMMIT.fullmatch(e["scanned_commit_sha"]) and
+         e["scanned_commit_sha"] == e.get("input_commit_sha"), "Unverified scanned commit for public source")
+    need(isinstance(locations, dict) and locations, "Invalid public source locations")
+    rows = {row["finding_id"]: row for group in ("ranked_supported_findings", "unsupported_findings") for row in g[group]}
+    need(set(locations) <= rows.keys(), "Public source location for an unknown finding")
+    for finding_id, item in locations.items():
+        need(isinstance(item, dict) and set(item) == set(LOCATION_FIELDS) and valid_span(item) and
+             public_address(item, public_resource_type(rows[finding_id]["resource_type"])) and
+             location_finding_id(rows[finding_id]["check_id"], item) == finding_id,
+             "Invalid public finding location")
+    return rows
+
+
+def record(e,g,scope,source_sha,export_sha,*,source_locations=None):
     validate(e,g,scope)
     public={k:e.get(k) for k in FIELDS}
     if scope in PUBLIC_SCOPES and e.get("publication_fixture") is not None:
@@ -240,4 +257,9 @@ def record(e,g,scope,source_sha,export_sha):
     if "context_provenance" in e:
         public["context_provenance"] = e["context_provenance"]
     public["duration_seconds"]=(utc(e["finished_utc"])-utc(e["started_utc"])).total_seconds()
-    return dict(repository=REPO,scope=scope,execution=public,result=g,execution_digest=source_sha,export_digest=export_sha)
+    result = dict(repository=REPO,scope=scope,execution=public,result=g,execution_digest=source_sha,export_digest=export_sha)
+    if source_locations is not None:
+        need(scope == PUBLIC_SCOPE, "Public source locations require the public repository scope")
+        validate_source_locations(e, g, source_locations)
+        result["source_locations"] = source_locations
+    return result

@@ -10,8 +10,10 @@ import sys
 import urllib.request as http
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from records import (bc, FIXTURES, MAX_PUBLIC_FINDINGS, PUBLIC_SCOPE, REPO, SITE, digest, need, package,
-                     parse, positive, public_projection, record, utc)
+from records import (bc, FIXTURES, MAX_PUBLIC_FINDINGS, PUBLIC_SCOPE, REPO, SITE, SOURCE_EXPORT, digest, need, package,
+                     parse, positive, public_projection, record, utc, validate_source_locations)
+from public_source_policy import VERSION as SOURCE_VERSION, is_approved, publicly_accessible
+from source_provenance import matches_public_resource
 import push_assessment as push
 
 MARK = "<!-- context-aware-iac-security-gate -->"
@@ -119,7 +121,7 @@ def artifact_digest(files):
     return digest.hexdigest()
 
 
-def pr_digest(sha):
+def pr_digest(sha, source_files=None):
     root = api(f"git/trees/{sha}")
     directories = [entry for entry in root["tree"] if entry["path"] == "terraform" and entry["type"] == "tree"]
     if root["truncated"] or len(directories) != 1:
@@ -162,10 +164,12 @@ def pr_digest(sha):
             blobs[object_id] = blob_bytes(response)
         need(len(blobs[object_id]) == entry["size"], "Terraform tree size mismatch")
         files.append((name, blobs[object_id]))
+    if source_files is not None:
+        source_files.update(files)
     return artifact_digest(files)
 
 
-def resolve_input_digest(e, run):
+def resolve_input_digest(e, run, *, source_files=None):
     info = e.get("context_provenance") or {}
     if info.get("assessment_type") == "automatic_push":
         signal = e.get("signal_run_id")
@@ -177,7 +181,7 @@ def resolve_input_digest(e, run):
              and source["workflow_id"] == api(f"actions/workflows/{push.SIGNAL_PATH.rsplit('/', 1)[1]}")["id"]
              and source["repository"]["id"] == run["repository"]["id"]
              and source["head_repository"]["full_name"] == REPO, "Push signal identity")
-        return pr_digest(sha)
+        return pr_digest(sha, source_files)
     manual_pr = info.get("assessment_type") == "on_demand_pr"
     if run["event"] == "workflow_dispatch" and not manual_pr:
         need(e.get("pr_number") is None and e.get("input_commit_sha") in (None, run["head_sha"]), "Fixture provenance")
@@ -212,7 +216,27 @@ def resolve_input_digest(e, run):
         need(any(x["number"]==pr and x["head"]["sha"]==sha and x["base"]["ref"]=="main" and
                  x["head"]["repo"]["id"]==x["base"]["repo"]["id"]==run["repository"]["id"]
                  for x in source["pull_requests"]),"PR association")
-    return pr_digest(sha)
+    return pr_digest(sha, source_files)
+
+def verify_source_export(raw, execution, result, files):
+    """Validate the approved sidecar against freshly fetched GitHub Git blobs."""
+    commit = execution.get("scanned_commit_sha")
+    artifact = execution.get("terraform_artifact_sha256")
+    if not raw or not files or not is_approved(commit, artifact) or not publicly_accessible(commit):
+        return None
+    try:
+        proof = parse(raw)
+        need(set(proof) == {"schema_version", "scanned_commit_sha", "terraform_artifact_sha256", "locations"}
+             and proof["schema_version"] == SOURCE_VERSION and proof["scanned_commit_sha"] == commit
+             and proof["terraform_artifact_sha256"] == artifact, "Public source proof identity")
+        locations = proof["locations"]
+        rows = validate_source_locations(execution, result, locations)
+        need(all(matches_public_resource(location, rows[key]["resource_type"], files)
+                 for key, location in locations.items()), "Public source proof does not match Terraform")
+        return locations
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
 
 def ingest(number, attempt):
     try:
@@ -261,7 +285,9 @@ def ingest_verified(number, attempt):
     need(export == e.get("gate_result_sha256"), "Export checksum")
     if e.get("trigger_event") is None and g is None:
         e["trigger_event"] = run["event"]
-    evaluated_digest = resolve_input_digest(e, run)
+    source_files = {} if SOURCE_EXPORT in data else None
+    evaluated_digest = (resolve_input_digest(e, run, source_files=source_files) if source_files is not None
+                        else resolve_input_digest(e, run))
     if g is not None or e.get("terraform_artifact_sha256") is not None:
         need(e.get("terraform_artifact_sha256") == evaluated_digest,
              "Terraform artifact SHA-256 differs from the evaluated revision")
@@ -269,7 +295,8 @@ def ingest_verified(number, attempt):
     projected = public_projection(g)
     if projected and sum(len(projected[key]) for key in ("ranked_supported_findings", "unsupported_findings")) > MAX_PUBLIC_FINDINGS:
         raise PublicationSkipped(f"Report exceeds the {MAX_PUBLIC_FINDINGS}-finding public report limit.")
-    result = record(e, projected, PUBLIC_SCOPE, digest(data["execution.json"]), export)
+    locations = verify_source_export(data.get(SOURCE_EXPORT), e, projected, source_files)
+    result = record(e, projected, PUBLIC_SCOPE, digest(data["execution.json"]), export, source_locations=locations)
     outputs(ready="yes", payload=packed(result), pr=(e.get("pr_number") or "") if official_pr(e) else "")
 
 

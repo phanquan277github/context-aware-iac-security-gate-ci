@@ -120,6 +120,47 @@ class HistoryTests(unittest.TestCase):
                     summary = no_ratio.split('aria-labelledby="executive-summary"', 1)[1].split("</section>", 1)[0]
                     self.assertNotIn("refs/heads/main", summary)
 
+    def test_public_source_sidecar_is_emitted_only_from_approved_verified_checkout(self):
+        from types import SimpleNamespace
+        from source_provenance import REPOSITORY, location_finding_id
+
+        file = "network.prod.tf"
+        source = b'resource "aws_subnet" "public" {\n  vpc_id = "vpc-example"\n}\n'
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout = root / "terraform-source"
+            (checkout / "terraform").mkdir(parents=True)
+            (checkout / "terraform" / file).write_bytes(source)
+            for args in (("init",), ("add", "--", "terraform"), ("-c", "user.name=Test", "-c",
+                         "user.email=test@example.invalid", "commit", "-m", "Fixture")):
+                subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True)
+            commit = report.gate.git(checkout, "rev-parse", "HEAD").decode().strip()
+            artifact = "d" * 64
+            row = dict(check_id="CKV_AWS_130", resource_type="aws_subnet", resource="aws_subnet.public[1]",
+                       source_path=file, line_start=1, line_end=3)
+            row["finding_id"] = location_finding_id(row["check_id"], row)
+            data = dict(ranked_supported_findings=[row], unsupported_findings=[],
+                        input=dict(artifact_sha256=artifact, terraform_files=[file]))
+            e = dict(scanned_commit_sha=commit, input_commit_sha=commit, scan_complete=True, terraform_artifact_sha256=artifact)
+            env = dict(GITHUB_WORKSPACE=temporary, GITHUB_ACTIONS="true", GITHUB_REPOSITORY=REPOSITORY)
+
+            def artifact_id(staged):
+                self.assertEqual((staged / file).read_bytes(), source)
+                return artifact, [file]
+
+            module = SimpleNamespace(artifact_id=artifact_id)
+            with patch.dict(sys.modules, {"scripts.prototype_v1.normalization_identity": module}), \
+                    patch.object(report, "publicly_accessible", return_value=True):
+                self.assertIsNone(report.approved_locations(e, data, env))
+                with patch.object(report, "is_approved", return_value=True):
+                    approved = report.approved_locations(e, data, env)
+                    self.assertEqual(approved["locations"][row["finding_id"]]["resource"], "aws_subnet.public[1]")
+                    self.assertIsNone(report.approved_locations(e, data, dict(env, GITHUB_ACTIONS="false")))
+                    self.assertIsNone(report.approved_locations(e, dict(data, input=dict(data["input"],
+                                                                                      artifact_sha256="0" * 64)), env))
+                    row["finding_id"] = "0" * 64
+                    self.assertIsNone(report.approved_locations(e, data, env))
+
     def test_artifact_source_link_requires_disclosed_location_and_exact_commit(self):
         import render
         ref = "2"*40
@@ -248,7 +289,8 @@ class GateReportTests(unittest.TestCase):
             entrypoint = control / ".github/reporting/generate_report.py"
             entrypoint.parent.mkdir(parents=True)
             for name in ("generate_report.py", "render.py", "rule_guidance.py", "publication_policy.py",
-                         "public-resource-types.json", "gate-result-v1.schema.json"):
+                         "public-resource-types.json", "gate-result-v1.schema.json",
+                         "source_provenance.py", "public_source_policy.py", "public-source-approvals.json"):
                 shutil.copyfile(HERE / name, entrypoint.parent / name)
             for name in ("ci_gate.py", "business_context.py", "push_assessment.py"):
                 shutil.copyfile(HERE.parent / name, entrypoint.parent.parent / name)

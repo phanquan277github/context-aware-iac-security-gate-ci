@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -13,6 +14,8 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import ci_gate as gate
 from publication_policy import PRIVATE_FIELDS, public_resource_type
+from public_source_policy import VERSION as SOURCE_VERSION, is_approved, publicly_accessible
+from source_provenance import LOCATION_FIELDS, REPOSITORY, location_finding_id, matches_public_resource
 from render import html_report, markdown
 
 STAGES = ("terraform_init", "terraform_validate", "checkov_scan", "feature_extraction", "model_scoring")
@@ -41,7 +44,7 @@ def public_result(doc, raw_digest, provenance=None):
     def finding(row, scored):
         rule = row["check_id"]
         check_id = rule if re.fullmatch(r"CKV2?_AWS_[0-9]{1,6}", rule) else None
-        # The downloadable CI artifact follows the same boundary as Pages.
+        # Keep the base export redacted. Approved locations travel separately.
         return {
             "finding_id": row["finding_id"], "check_id": check_id,
             **dict.fromkeys(PRIVATE_FIELDS),
@@ -121,7 +124,40 @@ def prepare(args, env):
     return record, doc
 
 
-def file_set(record, result, *, diagnostic=False):
+def approved_locations(record, document, env):
+    """Build the optional source sidecar from the verified Gate and pinned checkout."""
+    commit = record.get("scanned_commit_sha")
+    artifact = record.get("terraform_artifact_sha256")
+    if (env.get("GITHUB_ACTIONS") != "true" or env.get("GITHUB_REPOSITORY") != REPOSITORY
+            or not document or record.get("scan_complete") is not True
+            or commit != record.get("input_commit_sha")
+            or not is_approved(commit, artifact) or not publicly_accessible(commit)):
+        return None
+    try:
+        from scripts.prototype_v1.normalization_identity import artifact_id
+        checkout = Path(env["GITHUB_WORKSPACE"]) / "terraform-source"
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = Path(temporary) / "source"
+            gate.prepare_input(checkout, commit, staged)
+            digest, names = artifact_id(staged)
+            if digest != artifact or document["input"]["artifact_sha256"] != digest or document["input"]["terraform_files"] != names:
+                return None
+            files = {name: gate.regular(staged / name) for name in names}
+        rows = document["ranked_supported_findings"] + document["unsupported_findings"]
+        locations = {
+            row["finding_id"]: {key: row[key] for key in LOCATION_FIELDS}
+            for row in rows if matches_public_resource(row, public_resource_type(row["resource_type"]), files)
+            and location_finding_id(row["check_id"], row) == row["finding_id"]
+        }
+    except (OSError, ValueError, TypeError, KeyError, ImportError, subprocess.SubprocessError):
+        return None
+    if locations:
+        return dict(schema_version=SOURCE_VERSION, scanned_commit_sha=commit,
+                    terraform_artifact_sha256=artifact, locations=locations)
+    return None
+
+
+def file_set(record, result, *, diagnostic=False, source=None):
     files = {}
     def with_sidecar(name, payload):
         digest = gate.sha(payload)
@@ -140,7 +176,10 @@ def file_set(record, result, *, diagnostic=False):
         files["report.html"] = ('<!doctype html><meta charset="utf-8"><title>Security Gate</title><pre>'
                                 + escape(text) + '</pre>').encode()
     else:
-        files["report.html"] = html_report(record, result, execution_hash, export_hash, public_projection=True).encode()
+        if source is not None:
+            files["public-source-locations.json"] = json_bytes(source)
+        files["report.html"] = html_report(record, result, execution_hash, export_hash, public_projection=True,
+                                          public_locations=source["locations"] if source else None).encode()
         files["report.md"] = markdown(record, result).encode()
     files["checksums.sha256"] = "".join(f"{gate.sha(files[n])}  {n}\n" for n in sorted(files)).encode()
     return files
@@ -151,7 +190,7 @@ def generate(args, env):
     try:
         result = public_result(doc, record["gate_json_sha256"],
                                record.get("context_provenance")) if doc is not None else None
-        files = file_set(record, result)
+        files = file_set(record, result, source=approved_locations(record, doc, env))
     except (ValueError, OSError, KeyError, TypeError, OverflowError, RuntimeError, ImportError):
         record.update(wrapper_status="ERROR", wrapper_exit_code=20, failure_stage="REPORT_GENERATION")
         files = file_set(record, None, diagnostic=True)

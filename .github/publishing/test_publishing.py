@@ -372,6 +372,78 @@ class PublishingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Conflict"):
             site.insert(records, dict(current, execution_digest="0" * 64))
 
+    def test_approved_source_locations_keep_indexed_identity_and_legacy_export(self):
+        from source_provenance import location_finding_id
+        original = copy.deepcopy(self.g)
+        initial = original["ranked_supported_findings"][0]
+        commit = self.e["scanned_commit_sha"]
+        filename = "network.prod-v2.tf"
+        tf = b'resource "aws_vpc" "declared" {\n  cidr_block = "10.1.0.0/16"\n}\n'
+        locations = {}
+        rows = []
+        for index in (0, 1):
+            address = dict(resource=f"aws_vpc.declared[{index}]", source_path=filename, line_start=1, line_end=3)
+            key = location_finding_id(initial["check_id"], address)
+            locations[key] = address
+            rows.append(dict(initial, finding_id=key, resource_type="aws_vpc", priority_rank_expected=1.5,
+                             priority_tie_group_size=2))
+        original["ranked_supported_findings"] = rows
+        original["counts"].update(failed_findings_total=3, supported_findings=2)
+        e = dict(self.e, publication_fixture="review", counts=original["counts"],
+                 terraform_artifact_sha256=pub.artifact_digest([(filename, tf)]))
+        envelope = dict(schema_version=pub.SOURCE_VERSION, scanned_commit_sha=commit,
+                        terraform_artifact_sha256=e["terraform_artifact_sha256"], locations=locations)
+        projected = public_projection(original)
+        params = e, projected, PUBLIC_SCOPE, self.r["execution_digest"], self.r["export_digest"]
+        unapproved = record(*params)
+        self.assertNotIn("source_locations", unapproved)
+        self.assertIsNone(pub.verify_source_export(site.canonical(envelope), e, projected, {filename: tf}))
+
+        with patch.object(pub, "is_approved", return_value=True), patch.object(pub, "publicly_accessible", return_value=True):
+            accepted = pub.verify_source_export(site.canonical(envelope), e, projected, {filename: tf})
+            self.assertEqual(accepted, locations)
+            for changes in (dict(resource="aws_vpc.declared[99]"), dict(source_path="/tmp/file.tf"),
+                            dict(source_path="../network.prod-v2.tf"), dict(line_end=999), dict(raw_evidence="private"),
+                            dict(resource='aws_vpc.declared["possibly-sensitive"]')):
+                forged = copy.deepcopy(envelope)
+                next(iter(forged["locations"].values())).update(changes)
+                self.assertIsNone(pub.verify_source_export(site.canonical(forged), e, projected, {filename: tf}))
+            self.assertIsNone(pub.verify_source_export(site.canonical(envelope), e, projected, {filename: b"# other\n"}))
+            self.assertIsNone(pub.verify_source_export(site.canonical(dict(envelope, scanned_commit_sha="b"*40)),
+                                                        e, projected, {filename: tf}))
+        with patch.object(pub, "is_approved", return_value=True), patch.object(pub, "publicly_accessible", return_value=False):
+            self.assertIsNone(pub.verify_source_export(site.canonical(envelope), e, projected, {filename: tf}))
+
+        approved = record(*params, source_locations=accepted)
+        self.assertEqual(approved["result"], unapproved["result"])
+        html = html_report(e, projected, None, None, public_projection=True, public_locations=accepted)
+        for index in (0, 1):
+            self.assertIn(f"aws_vpc.declared[{index}]", html)
+        self.assertIn(f"/blob/{commit}/terraform/{filename}#L1-L3", html)
+        self.assertNotIn(filename, html_report(e, projected, None, None, public_projection=True))
+        store = {}
+        key = site.insert(store, unapproved)
+        self.assertEqual(site.insert(store, approved), key)
+        self.assertEqual(store[key], unapproved)
+
+    def test_approval_pins_exact_snapshot_and_requires_anonymous_public_access(self):
+        from public_source_policy import is_approved, publicly_accessible
+        commit = "29cc1757fdc46c8bdf3a5cde951665b3a5e0b3d7"
+        artifact = "2eb07699e1fa51301fa8703658191a8e469a80bbd77c4413f3a17c22e01e9f9c"
+        self.assertTrue(is_approved(commit, artifact))
+        self.assertFalse(is_approved(commit, "0" * 64))
+        self.assertFalse(is_approved("0" * 40, artifact))
+        repo = dict(full_name=REPO, visibility="public", private=False)
+
+        def open_public(request, timeout):
+            self.assertIsNone(request.get_header("Authorization"))
+            return io.BytesIO(site.canonical({"sha": commit} if "/commits/" in request.full_url else repo))
+
+        self.assertTrue(publicly_accessible(commit, open_public))
+        self.assertFalse(publicly_accessible("0" * 40, open_public))
+        repo.update(visibility="private", private=True)
+        self.assertFalse(publicly_accessible(commit, open_public))
+
     def test_fail_closed_before_feedback(self):
         original=copy.deepcopy(self.e)
         with self.assertRaises(ValueError):
