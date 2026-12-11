@@ -200,7 +200,7 @@ font-size:.9rem}
 .facts dt{color:var(--quiet);overflow-wrap:anywhere}
 .facts dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .detail-body section+section{margin-top:1rem}
-article{scroll-margin-block:1rem}
+article{scroll-margin-block:1rem;overflow-wrap:anywhere}
 article+article{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
 article:target{outline:2px solid var(--green);outline-offset:4px;border-radius:.15rem}
 footer{margin:1rem .2rem;color:var(--quiet);font-size:.84rem}
