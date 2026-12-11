@@ -1,5 +1,5 @@
 {
   "environment": "dev",
-  "asset_criticality": "low",
+  "asset_criticality": "high",
   "data_sensitivity": "low"
 }
